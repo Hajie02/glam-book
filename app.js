@@ -154,24 +154,26 @@ const isDue = n => n.at && n.at <= stamp(new Date());
 const reminders = () => S.notes.filter(n => n.at).sort((a, b) => a.at.localeCompare(b.at));
 let allNotes = false;
 const noteRow = n => {
-  const who = client(n.clientId)?.name;
+  const c = client(n.clientId), who = c?.name;
   const sub = [n.at && (isDue(n) ? `Due ${when(n.at)}` : when(n.at)), who].filter(Boolean).join(', ');
   return `<div class="line">
     ${n.at ? `<button class="done" data-act="note-done" data-id="${esc(n.id)}" aria-label="Mark done: ${esc(n.text)}"></button>` : ''}
     <button class="grow" data-act="note" data-id="${esc(n.id)}"><span>${esc(n.text)}</span>
-      ${sub ? `<span class="sub ${isDue(n) ? 'due' : ''}">${esc(sub)}</span>` : ''}</button></div>`;
+      ${sub ? `<span class="sub ${isDue(n) ? 'due' : ''}">${esc(sub)}</span>` : ''}</button>${n.at ? contact(c?.phone, who, true) : ''}</div>`;
 };
 const section = (title, rows) => (rows.length ? `<h2>${title}</h2><div class="group">${rows.join('')}</div>` : '');
 
 const empty = (title, text) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}</div>`;
 
 // The iPhone's own apps take over from here. Messages picks iMessage or SMS by itself.
-const contact = (phone, name = '') => {
+// `round` gives two small icon buttons, for the end of a row.
+const contact = (phone, name = '', round = false) => {
   const to = dialable(phone), who = name && ` ${esc(name)}`;
-  return to && `<a href="tel:${to}" aria-label="Call${who}">Call</a><a href="sms:${to}" aria-label="Message${who}">Message</a>`;
+  const link = (app, label, art) => `<a href="${app}:${to}" ${round ? 'class="dial"' : ''} aria-label="${label}${who}">${round ? icon(art) : label}</a>`;
+  return to && link('tel', 'Call', 'phone') + link('sms', 'Message', 'message');
 };
 const jobGroup = j => {
-  const c = client(j.clientId), reach = contact(c.phone, c.name);
+  const c = client(j.clientId), reach = contact(c.phone, c.name) || `<button data-act="client" data-id="${esc(c.id)}" aria-label="Add number for ${esc(c.name)}">Add Number</button>`;
   return `<div class="group">
     <button class="line" data-act="job" data-id="${esc(j.id)}">
       <span class="grow"><span class="name">${esc(c.name)}</span>
@@ -181,10 +183,10 @@ const jobGroup = j => {
         <span class="sub">${balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'}</span></span>
       <span class="trail">${esc(day(j.date))}<br>${esc(j.time)}</span>${icon('chevron')}
     </button>
-    ${j.address || reach || balance(j) ? `<div class="line pills">${reach}
+    <div class="line pills">${reach}
       ${j.address ? `<a target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${encodeURIComponent(j.address)}">Directions</a>` : ''}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
-    </div>` : ''}</div>`;
+    </div></div>`;
 };
 
 const titles = { jobs: 'Today', clients: 'Clients', money: 'Money', kit: 'Kit', settings: 'Settings' };
@@ -254,10 +256,12 @@ const screens = {
   },
   clients() {
     if (!S.clients.length) return empty('No Clients', 'Tap + to add a client.');
-    return `<div class="group">${[...S.clients].sort(byName).map(c => `<button class="line" data-act="client" data-id="${esc(c.id)}">
-        <span class="grow"><span class="name">${esc(c.name)}</span>
-          ${c.skin ? `<span class="sub aside">${esc(c.skin)}</span>` : ''}${allergy(c)}</span>${icon('chevron')}
-      </button>`).join('')}</div>`;
+    return `<div class="group">${[...S.clients].sort(byName).map(c => {
+      const reach = contact(c.phone, c.name, true), open = `data-act="client" data-id="${esc(c.id)}"`;
+      const about = `<span class="name">${esc(c.name)}</span>${c.skin ? `<span class="sub aside">${esc(c.skin)}</span>` : ''}${allergy(c)}`;
+      return reach ? `<div class="line"><button class="grow" ${open}>${about}</button>${reach}</div>`
+        : `<button class="line" ${open}><span class="grow">${about}</span>${icon('chevron')}</button>`;
+    }).join('')}</div>`;
   },
   money() {
     const t = monthTotals(S.jobs, month);
@@ -889,6 +893,7 @@ function answered(r) {
       [when(`${j.date}T${j.time}`), j.service, balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'].filter(Boolean).join(', '))),
     ...(r.notes ?? []).map(id => S.notes.find(n => n.id === id)).map(n => askRow('notes', n.id, n.text, when(n.at))),
     ...(r.client ? [askRow('clients', r.client, client(r.client).name, 'Open client')] : []),
+    ...(r.reach && dialable(client(r.client).phone) ? [`<div class="line pills">${contact(client(r.client).phone, client(r.client).name)}</div>`] : []),
     ...(r.card ?? []).map(([k, v]) => `<div class="line"><span>${k}</span><span class="trail">${esc(v)}</span></div>`),
   ];
   const chip = (text, label = text, main = '') => `<button class="chip ${main}" data-act="ask-say" data-id="${esc(text)}">${esc(label)}</button>`;

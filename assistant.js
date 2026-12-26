@@ -6,6 +6,7 @@ import { parseNote, findClient, stamp, MONTH, MONTHS, WORDS as COMMON } from './
 const BOOK = /^\s*(?:please |can you |could you )?(?:book|schedule|(?:add|make|create|set up)(?: an?)?(?: new)? (?:job|booking|appointment)|new (?:job|booking|appointment))\b/i;
 const PAID = /\bmark\b.*\bpaid\b|\b(?:has |have |already |just |fully )?paid\b(?: me)?(?: in full| fully| already)?[.!]?\s*$/i;
 const WRITE = /^\s*(?:please |can you |could you |help me )*(?:write|draft|compose|rewrite|translate)\b/i;
+const REACH = /^\s*(?:please |can you |could you |i (?:want|need) to )*(?:call|phone|ring|dial|text|message|sms|imessage|contact)\b/i;
 const CHANGE = /\b(cancel|delete|remove|move|reschedule|postpone|change)\b/i;
 const YES = /^\s*(?:yes|yep|yeah|yup|ok|okay|sure|correct|right|confirm|save(?: it)?|do it|go ahead|book it)\b[\s.!]*(?:please)?[\s.!]*$/i;
 const NO = /^\s*(?:no|nope|cancel|stop|never ?mind|forget it|don['’]?t)[\s.!]*$/i;
@@ -181,7 +182,7 @@ function answerAbout(topic, raw, ctx, who, now) {
   const detail = { allergies: 'allergies', phone: 'phone number', skin: 'skin type' }[topic];
   if (detail && who) {
     const value = who[topic];
-    return { text: value ? `${who.name}’s ${detail}: ${value}` : `No ${detail} saved for ${who.name}.`, client: who.id };
+    return { text: value ? `${who.name}’s ${detail}: ${value}` : `No ${detail} saved for ${who.name}.`, client: who.id, reach: topic === 'phone' };
   }
   if (topic === 'allergies') {
     const list = ctx.clients.filter(c => c.allergies);
@@ -223,7 +224,7 @@ function answerAbout(topic, raw, ctx, who, now) {
 }
 
 // ctx: { clients, jobs, notes, kit (number of items), left (names not packed), now, dayFirst, money, day, clock, when }.
-// Returns { text, options, card, confirm, run, jobs, notes, client, talk, chat }. `chat` means the online chat may do better, when it is on. Pass `talk` back in with the next words.
+// Returns { text, options, card, confirm, run, jobs, notes, client, reach, talk, chat }. `reach` adds Call and Message for that client. `chat` means the online chat may do better, when it is on. Pass `talk` back in with the next words.
 export function reply(raw, ctx, talk) {
   if (talk?.confirm && YES.test(raw)) return { run: talk.confirm };
   if (talk && NO.test(raw)) return { text: 'Okay, nothing saved.' };
@@ -268,6 +269,7 @@ export function reply(raw, ctx, talk) {
       return { text: 'When should I remind you?', talk: { want: 'remind', ask: 'when', note: { ...note, text: task[0].toUpperCase() + task.slice(1) } } };
     }
   }
+  if (REACH.test(raw) && !n.at && matching(raw, ctx.clients).length) return answer('phone', raw, ctx); // with a day or time it is a reminder
   if (PAID.test(raw) && !QUESTION.test(raw) && topic !== 'unpaid') {
     if (who) return pay(who, ctx);
     const several = matching(raw, ctx.clients);
