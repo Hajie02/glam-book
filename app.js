@@ -318,8 +318,9 @@ const screens = {
       <div class="group"><button class="line tint" data-act="backup">Save Backup</button><button class="line tint" data-act="restore">Restore Backup</button></div>
       <p class="note">Your clients, jobs and notes are stored only on this phone. Save a backup often. The file contains client details, so keep it private.</p>
       <h2>Help</h2>
-      <div class="group"><button class="line tint" data-act="tour">Take the Tour</button></div>
-      <p class="note">Shows what each part of the app does, with example data. Your own data is not changed.</p>
+      <div class="group"><button class="line tint" data-act="tour">Take the Tour</button>
+        <a class="line" href="mailto:${CONTACT}"><span class="grow"><span class="name">Contact</span><span class="sub contact">${CONTACT}</span></span></a></div>
+      <p class="note">The tour shows what each part of the app does, with example data. Your own data is not changed.</p>
       <h2>Testing</h2>
       <div class="group"><button class="line tint" data-act="replay">Replay Onboarding</button></div>
       <p class="note">Plays the welcome screens again. Skip clears your name. Clients, jobs and notes stay.</p>`;
@@ -663,6 +664,8 @@ let map, pins, cafes = [], cafeRun = 0, from, routeRun = 0, routeAt = 0, road;
 const distance = m => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
 // A pin taller than it is wide points at the place with its tip. A square one sits centered on it.
 const pin = (name, cls, width, height = width) => L.divIcon({ html: name ? icon(name) : '', className: cls, iconSize: [width, height], iconAnchor: [width / 2, height > width ? height : height / 2] });
+// Public on purpose: the free map and route servers require a visible contact email.
+const CONTACT = 'alexishajiecaman@gmail.com';
 const TRY_AGAIN = '<button class="line center tint" data-act="cafe">Try Again</button>';
 const cafeStatus = (text, button) => {
   $('#cafe-list').innerHTML = `<p class="cafe-status" role="status">${text}</p>${button ? `<div class="group">${button}</div>` : ''}`;
@@ -748,7 +751,7 @@ async function openCafe() {
         <span class="sub">${distance(c.meters)}${c.address ? `, ${esc(c.address)}` : ''}</span>
         ${c.hours ? `<span class="sub aside">Hours: ${esc(c.hours)}</span>` : ''}<span class="sub route" aria-live="polite"></span></button>
       <a class="go" target="_blank" rel="noopener" aria-label="Directions to ${esc(c.name)}" href="${driveLink(c, driveApp())}">Go</a></div>`).join('')}</div>
-    <p class="note">Tap a shop to see the road there. Shops, hours and roads come from OpenStreetMap and may be out of date. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/fixthemap">Report a map error</a>. Your location goes to OpenStreetMap services to load this map and its routes. Client details are never sent.</p>`;
+    <p class="note">Tap a shop to see the road there. Shops, hours and roads come from OpenStreetMap and may be out of date. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/fixthemap">Report a map error</a>. Contact: <a href="mailto:${CONTACT}">${CONTACT}</a>. Your location goes to OpenStreetMap services to load this map and its routes. Client details are never sent.</p>`;
   map.fitBounds(L.latLngBounds([[here.lat, here.lon], ...cafes.slice(0, 5).map(c => [c.lat, c.lon])]), { padding: [48, 48], maxZoom: 17 });
 }
 
