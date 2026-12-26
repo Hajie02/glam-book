@@ -946,18 +946,21 @@ async function refreshProvider(action = 'status') {
 const CHAT_NOTE = 'What you type here goes to Cloudflare’s AI when this app can’t answer it alone. Cloudflare says it does not keep it or train AI with it. Saved client names, phone numbers, addresses and allergies are swapped for labels first. A name you have not saved as a client is sent as typed.';
 // Only words he typed in this chat are sent, never the lists in the app.
 async function chat(text, offline, ctx, onDevice = false) {
+  const mine = seen, content = mask(text, S, mine).slice(0, 2000);
+  // A name alone opens client shortcuts. A draft revision can also mention a client.
+  if (onDevice && offline.client && /^\s*Person \d+[\s.!?]*$/.test(content)) return offline;
   const wait = document.createElement('p');
   wait.className = 'thinking';
   wait.textContent = 'Thinking…';
   $('#ask-log').append(wait);
   $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight);
-  const mine = seen, content = mask(text, S, mine).slice(0, 2000);
   try {
     if (onDevice) {
       const answer = await appleChat.postMessage({ action: 'ask', text: content });
       if (answer.status && seen === mine) $('#ask-provider').textContent = appleStatus[answer.status];
       if (answer.error) return { ...offline, text: answer.error };
-      return { text: unmask(answer.text, mine), long: true };
+      return { client: offline.client, options: offline.client ? offline.options : undefined,
+        text: unmask(answer.text, mine), long: true };
     }
     const log = [...chatLog, { role: 'user', content }].slice(-7);
     if (log[0].role !== 'user') log.shift();
@@ -1028,7 +1031,7 @@ async function ask(text) {
     if (r.run) r = await runAsk(r.run);
     else if (r.chat) {
       if (chatOn()) r = await chat(text, r, ctx);
-      else if (appleChat && !r.client && await refreshProvider()) r = await chat(text, r, ctx, true);
+      else if (appleChat && await refreshProvider()) r = await chat(text, r, ctx, true);
       else if (PUSH_URL && r.yes) r = { ...r, text: `I didn’t understand that. I can chat about anything if you turn on online chat. ${CHAT_NOTE}`, long: true, options: ['Turn On Online Chat', ...r.options.slice(0, 2)] };
     }
     if (current === seen && $('#ask').open) answered(r);
