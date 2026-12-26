@@ -1,5 +1,5 @@
 // Bump the version on every release: phones keep the old files until this changes.
-const CACHE = 'glam-book-v11';
+const CACHE = 'glam-book-v12';
 importScripts(`alerts.js?${CACHE}`); // the version keeps an old copy from being reused
 const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'notes.js', 'assistant.js', 'calendar.js', 'theme.js', 'alerts.js', 'manifest.webmanifest', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'fonts/AlloVariable.woff2', 'fonts/Allo-Oblique.woff2', 'icon-180.png', 'icon-512.png'];
 

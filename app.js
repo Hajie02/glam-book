@@ -263,7 +263,7 @@ const screens = {
     const t = monthTotals(S.jobs, month);
     const line = (name, n, cls = '') => `<div class="line"><span class="grow">${name}</span><span class="trail ${cls}">${money(n)}</span></div>`;
     const jobs = splitJobs(S.jobs.filter(j => j.date.startsWith(month)), '').upcoming;
-    return `<div class="group"><label class="line"><span>Month</span><input type="month" id="month" value="${month}"></label></div>
+    return `<div class="group"><label class="line"><span>Month</span><input type="month" id="month" value="${month}">${icon('calendar')}</label></div>
       <div class="group">${line('Collected', t.collected)}${line('Expenses', t.spent)}${line('Profit', t.profit, 'total')}${line('Still Unpaid', t.unpaid)}</div>
       ${jobs.length ? `<h2>Jobs This Month</h2><div class="group">${jobs.map(j => `<button class="line" data-act="job" data-id="${esc(j.id)}">
         <span class="grow"><span class="name">${esc(client(j.clientId).name)}</span>
@@ -393,7 +393,7 @@ function openForm(title, body, save, deleteAct, id) {
   $('#sheet').scrollTop = 0;
 }
 const field = (label, name, value = '', attrs = '') =>
-  `<label class="line"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}></label>`;
+  `<label class="line"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${attrs.includes('"date"') ? icon('calendar') : attrs.includes('"time"') ? icon('clock') : ''}</label>`;
 const NUM = 'type="number" inputmode="decimal" min="0" step="any" placeholder="0"';
 const phoneField = phone => `${field('Phone', 'phone', phone, 'type="tel" placeholder="Optional"')}<div class="line pills" id="reach">${contact(phone)}</div>`;
 const expenseRow = (e = {}) => `<div class="line expense">
