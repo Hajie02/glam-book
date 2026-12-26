@@ -1,0 +1,39 @@
+# Builds an unsigned IPA. Sideloadly signs it with an Apple ID on the PC that installs it.
+name: iPhone app
+on:
+  push:
+    branches: [ios-build]
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: >
+          xcodebuild -project ios/GlamBook.xcodeproj -target GlamBook -configuration Release
+          -sdk iphoneos SYMROOT="$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO build
+      - name: Package
+        run: |
+          mkdir Payload
+          ditto "$RUNNER_TEMP/build/Release-iphoneos/GlamBook.app" Payload/GlamBook.app
+          zip -qry GlamBook.ipa Payload
+      - name: Check
+        run: |
+          app=Payload/GlamBook.app
+          value() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist"; }
+          test "$(lipo -archs "$app/GlamBook")" = arm64
+          test "$(value WKAppBoundDomains:0)" = hajie02.github.io
+          value NSCameraUsageDescription
+          value NSLocationWhenInUseUsageDescription
+          test -f "$app/Assets.car"
+          echo "::notice::$(value CFBundleIdentifier) $(value CFBundleShortVersionString), iOS $(value MinimumOSVersion) or later, $(stat -f %z GlamBook.ipa) bytes, SHA-256 $(shasum -a 256 GlamBook.ipa | cut -d' ' -f1)"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: GlamBook.ipa
+          archive: false
+          if-no-files-found: error
