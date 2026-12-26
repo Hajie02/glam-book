@@ -48,6 +48,11 @@
   <symbol id="i-message" viewBox="0 0 24 24"><path d="M12 3c5.500 0 9.700 3.500 9.700 8.100s-4.200 8.100-9.700 8.100c-1 0-2-.1-2.900-.35l-3.700 2.300a.95.95 0 0 1-1.420-1.020l.75-3.250C3.150 15.450 2.300 13.400 2.300 11.100 2.300 6.500 6.500 3 12 3z"/></symbol>
   <symbol id="i-tick" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round" d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5.500M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 310 200">
+      <path class="s-wood" d="M312 14C262 40 214 42 168 71C130 95 88 104 34 134C86 114 138 106 177 83C220 58 268 60 312 46z"/>
+      <path class="s-wood" d="M204 56C196 84 200 106 184 138C205 110 206 84 215 56zM126 96C108 82 92 77 66 76C94 72 116 79 136 92z"/>
+      <use href="#i-sakura" x="215" y="25" width="50" height="50" transform="rotate(10 240 50)"/><use href="#i-sakura" x="145" y="53" width="46" height="46" transform="rotate(-14 168 76)"/><use href="#i-sakura" x="110" y="82" width="36" height="36" transform="rotate(30 128 100)"/><use href="#i-sakura" x="164" y="118" width="40" height="40" transform="rotate(22 184 138)"/><use href="#i-sakura" x="47" y="57" width="38" height="38" transform="rotate(-8 66 76)"/><use href="#i-sakura" x="18" y="118" width="32" height="32" transform="rotate(40 34 134)"/><use href="#i-sakura" x="193" y="85" width="26" height="26" transform="rotate(50 206 98)"/><use href="#i-sakura" x="80" y="100" width="24" height="24" transform="rotate(12 92 112)"/><use href="#i-sakura" x="268" y="16" width="36" height="36" transform="rotate(-30 286 34)"/>
+  </symbol>
 </svg>
 <header id="bar">
   <button id="coffee" class="glass" data-act="cafe"></button>
@@ -57,7 +62,7 @@
 <svg id="pull" aria-hidden="true"><use href="#i-sakura"/></svg>
 <h1 id="title"></h1>
 <p id="date" hidden></p>
-<p id="install" hidden>Tap Share, then Add to Home Screen. Do this before adding clients: the Home Screen app keeps its own separate data.</p>
+<p id="install" hidden>Before adding clients, tap <strong>Share → Add to Home Screen</strong>. Safari and the app save data separately.</p>
 <main id="view"></main>
 <form id="composer" class="glass" autocomplete="off">
   <p id="composer-hint" role="status" hidden></p>
@@ -68,11 +73,11 @@
   </div>
 </form>
 <nav class="glass" aria-label="Sections">
-  <button data-tab="jobs" aria-label="Home" title="Home"><svg aria-hidden="true"><use href="#i-jobs"/></svg></button>
-  <button data-tab="clients" aria-label="Clients" title="Clients"><svg aria-hidden="true"><use href="#i-clients"/></svg></button>
-  <button data-tab="money" aria-label="Money" title="Money"><svg aria-hidden="true"><use href="#i-money"/></svg></button>
-  <button data-tab="kit" aria-label="Kit" title="Kit"><svg aria-hidden="true"><use href="#i-kit"/></svg></button>
-  <button data-tab="settings" aria-label="Settings" title="Settings"><svg aria-hidden="true"><use href="#i-settings"/></svg></button>
+  <button data-tab="jobs"><svg aria-hidden="true"><use href="#i-jobs"/></svg>Home</button>
+  <button data-tab="clients"><svg aria-hidden="true"><use href="#i-clients"/></svg>Clients</button>
+  <button data-tab="money"><svg aria-hidden="true"><use href="#i-money"/></svg>Money</button>
+  <button data-tab="kit"><svg aria-hidden="true"><use href="#i-kit"/></svg>Kit</button>
+  <button data-tab="settings"><svg aria-hidden="true"><use href="#i-settings"/></svg>Settings</button>
 </nav>
 <div id="toast" class="glass" role="status" hidden><span id="toast-text"></span><button type="button" id="toast-action" data-act="toast"></button></div>
 <dialog id="sheet" aria-labelledby="sheet-title"><form id="form"></form></dialog>
@@ -133,11 +138,7 @@
       <rect class="s-mist" x="52" y="150" width="150" height="13" rx="6.500"/><rect class="s-mist" x="24" y="168" width="112" height="13" rx="6.500"/>
       <rect class="s-mist" x="262" y="136" width="128" height="13" rx="6.500"/><rect class="s-mist" x="316" y="154" width="112" height="13" rx="6.500"/>
     </svg>
-    <svg class="branch" viewBox="0 0 310 200">
-      <path class="s-wood" d="M312 14C262 40 214 42 168 71C130 95 88 104 34 134C86 114 138 106 177 83C220 58 268 60 312 46z"/>
-      <path class="s-wood" d="M204 56C196 84 200 106 184 138C205 110 206 84 215 56zM126 96C108 82 92 77 66 76C94 72 116 79 136 92z"/>
-      <use href="#i-sakura" x="215" y="25" width="50" height="50" transform="rotate(10 240 50)"/><use href="#i-sakura" x="145" y="53" width="46" height="46" transform="rotate(-14 168 76)"/><use href="#i-sakura" x="110" y="82" width="36" height="36" transform="rotate(30 128 100)"/><use href="#i-sakura" x="164" y="118" width="40" height="40" transform="rotate(22 184 138)"/><use href="#i-sakura" x="47" y="57" width="38" height="38" transform="rotate(-8 66 76)"/><use href="#i-sakura" x="18" y="118" width="32" height="32" transform="rotate(40 34 134)"/><use href="#i-sakura" x="193" y="85" width="26" height="26" transform="rotate(50 206 98)"/><use href="#i-sakura" x="80" y="100" width="24" height="24" transform="rotate(12 92 112)"/><use href="#i-sakura" x="268" y="16" width="36" height="36" transform="rotate(-30 286 34)"/>
-    </svg>
+    <svg class="branch" viewBox="0 0 310 200"><use href="#i-branch"/></svg>
     <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
   </span>
   <span class="logo"><span class="letters"></span><span class="stroke"></span><span class="pen"><span><svg><use href="#i-lipstick"/></svg></span></span></span>

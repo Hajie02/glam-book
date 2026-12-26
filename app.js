@@ -163,7 +163,8 @@ const noteRow = n => {
 };
 const section = (title, rows) => (rows.length ? `<h2>${title}</h2><div class="group">${rows.join('')}</div>` : '');
 
-const empty = (title, text) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}</div>`;
+const empty = (title, text, action, label) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}
+  <button data-act="${action}">${icon('plus')}${label}</button></div>`;
 
 // The iPhone's own apps take over from here. Messages picks iMessage or SMS by itself.
 // `round` gives two small icon buttons, for the end of a row.
@@ -211,7 +212,7 @@ function dayCard() {
   return `<section class="today" aria-label="Today at a glance">
     <div class="today-top"><div class="today-text"><p>${esc(greeting(myName(), new Date().getHours()))}</p>
         ${t.total ? `<strong>${t.done} of ${t.total}</strong>` : ''}<p>${t.total ? 'Tasks completed' : 'Nothing planned today'}</p></div>
-      ${t.total ? ring(percent, `${percent}%`) : ''}</div>
+      ${t.total ? ring(percent, `${percent}%`) : icon('branch')}</div>
     <div class="today-stats">${stat(t.overdue, 'Overdue')}${stat(t.dueToday, 'Due today')}${stat(t.upcoming, 'Upcoming')}</div></section>`;
 }
 
@@ -242,7 +243,14 @@ function widgets() {
 
 const screens = {
   jobs() {
-    if (!S.jobs.length && !S.notes.length) return dayCard() + empty('Nothing Yet', 'Tap + to add a booking, or write a note below.');
+    if (!S.jobs.length && !S.notes.length) {
+      const shortcut = (action, art, label) => `<button class="line" data-act="${action}">
+        <span class="art">${icon(art)}</span><span class="grow name">${label}</span>${icon('chevron')}</button>`;
+      return `${dayCard()}<div class="group">
+        ${shortcut('job', 'calendar', 'New Booking')}
+        ${shortcut('client', 'person', 'Add Client')}
+        ${shortcut('new-reminder', 'bell', 'Add Reminder')}</div>`;
+    }
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
     const g = splitJobs(S.jobs, today());
     const choice = (id, name) => `<button data-act="home" data-id="${id}" aria-pressed="${showWidgets() === (id === 'widgets')}">${name}</button>`;
@@ -256,7 +264,7 @@ const screens = {
       ${g.past.length ? `<h2>Past</h2>${g.past.map(jobGroup).join('')}` : ''}`;
   },
   clients() {
-    if (!S.clients.length) return empty('No Clients', 'Tap + to add a client.');
+    if (!S.clients.length) return empty('No Clients', 'Save skin type, allergies and past looks here.', 'client', 'Add Client');
     return `<div class="group">${[...S.clients].sort(byName).map(c => {
       const reach = contact(c.phone, c.name, true), open = `data-act="client" data-id="${esc(c.id)}"`;
       const about = `<span class="name">${esc(c.name)}</span>${c.skin ? `<span class="sub aside">${esc(c.skin)}</span>` : ''}${allergy(c)}`;
@@ -282,7 +290,7 @@ const screens = {
           ${next.service ? `<span class="sub aside">${esc(next.service)}</span>` : ''}
           <span class="sub">${esc(when(`${next.date}T${next.time}`))}</span>
           ${allergy(client(next.clientId))}</span>${icon('chevron')}</button></div>` : '';
-    if (!S.kit.length) return card + empty('Empty Kit', 'Tap + to add what you pack for a job.');
+    if (!S.kit.length) return card + empty('Empty Kit', 'Make a packing list for your next job.', 'kit-add', 'Add Item');
     return `${card}<h2>${S.kit.every(k => packed(k, S.jobs)) ? 'All Packed' : 'To Pack'}</h2><div class="group">${S.kit.map(k => `<div class="line">
         ${kitEditing ? `<button class="remove" data-act="kit-delete" data-id="${esc(k.id)}" aria-label="Remove ${esc(k.name)}">${icon('minus')}</button>` : ''}
         <label class="check"><input type="checkbox" data-kit="${esc(k.id)}" ${packed(k, S.jobs) ? 'checked' : ''}>${esc(k.name)}</label></div>`).join('')}</div>
@@ -341,6 +349,7 @@ function render() {
   if (!S.kit.length) kitEditing = false;
   $('#title').textContent = $('#bar-title').textContent = titles[tab];
   $('#date').hidden = tab !== 'jobs';
+  $('#install').hidden = touring || navigator.standalone !== false || !['jobs', 'clients', 'settings'].includes(tab);
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   $('#tools').innerHTML = tools[tab]();
   $('#view').innerHTML = screens[tab]();
@@ -360,7 +369,8 @@ function arrive(button, changed) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   button.querySelector('svg').animate({ transform: tab === 'settings' ? ['none', 'rotate(120deg)'] : ['none', 'translateY(-5px) scale(1.14)', 'translateY(1px) scale(.97)', 'none'] },
     { duration: 450, easing: 'cubic-bezier(.3, .7, .3, 1)' });
-  if (changed) rise([$('#title'), $('#date'), ...$('#view').querySelectorAll(':scope > :not(.widgets), .widgets > *')]);
+  // Safari can resize while the tour opens and measure a target mid-animation.
+  if (changed && !touring) rise([$('#title'), $('#date'), ...$('#view').querySelectorAll(':scope > :not(.widgets), .widgets > *')]);
 }
 function rise(parts, wait = 0) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -569,12 +579,15 @@ function hint() {
 
 // `heard`: the words just typed, when this checks a new reminder before it is saved.
 function noteForm(n, heard) {
+  const newReminder = n.id == null;
+  const title = newReminder ? 'Add Reminder' : heard ? 'Review Reminder' : n.at ? 'Edit Reminder' : 'Edit Note';
+  const required = newReminder ? ' required' : '';
   const options = [...S.clients].sort(byName).map(c => `<option value="${esc(c.id)}" ${c.id === n.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  openForm(heard ? 'Review Reminder' : n.at ? 'Edit Reminder' : 'Edit Note', `
+  openForm(title, `
     ${heard ? `<p class="heard">${esc(heard)}</p>` : ''}
-    <div class="group"><label class="line stack"><span>${heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
+    <div class="group"><label class="line stack"><span>${newReminder || heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
     <div class="group"><label class="line"><span>Client</span><select name="noteClient"><option value="">None</option>${options}</select></label>
-      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"')}${field('Time', 'time', n.at.slice(11), 'type="time"')}</div>
+      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"' + required)}${field('Time', 'time', n.at.slice(11), 'type="time"' + required)}</div>
     ${heard ? `<p class="note">${!n.at ? 'Pick a date to get a reminder.' : parsed(heard).repeats ? 'This reminds you once. It cannot repeat.' : ''}</p>`
       : n.at ? `<div class="group"><button type="button" class="line tint" data-act="calendar" data-id="${esc(n.id)}">Add to Calendar</button></div>
       <p class="note">Calendar alerts you even when this app is closed.</p>` : ''}`,
@@ -582,8 +595,10 @@ function noteForm(n, heard) {
     const text = f.get('text').trim(), date = f.get('date'), time = f.get('time');
     if (!text) return void say('Write something first.');
     if (time && !date) return void say('Pick a date too.');
-    const note = { ...n, text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
-    return await write(s => s('notes').put(note)) && (() => heard && noteAdded(note));
+    const note = { ...n, id: n.id ?? crypto.randomUUID(), text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
+    if (!await write(s => s('notes').put(note))) return false;
+    if (newReminder) return () => noteSaved(note);
+    return heard ? () => noteAdded(note) : true;
   }, 'note-delete', !heard && n.id);
   if (!heard) return;
   stream($('.heard'));
@@ -844,7 +859,7 @@ function showTour(step) {
   $('#tour-back').hidden = !step;
   $('#tour-skip').hidden = step === TOUR.length - 1;
   $('#tour-next').textContent = step === TOUR.length - 1 ? 'Done' : 'Next';
-  placeTour(); // before the page moves, or it would measure a part on its way in
+  placeTour();
   $('#tour-title').focus({ preventScroll: true });
   if (!still) $('#tour-card').animate({ opacity: [0, 1], transform: ['translateY(10px)', 'none'] }, { duration: 300, easing: 'cubic-bezier(.2, .8, .3, 1)' });
   if (changed) arrive($(`nav [data-tab=${page}]`), true);
@@ -1080,6 +1095,7 @@ const actions = {
     if (await write(s => s('jobs').put({ ...j, paid: true }))) say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
   },
   toast: () => { $('#toast').hidden = true; toastRun?.(); },
+  'new-reminder': () => noteForm({ text: '', at: '', created: Date.now() }),
   note: id => noteForm(S.notes.find(n => n.id === id)),
   // Counted for the Today card, since a finished reminder is deleted.
   async 'note-done'(id) {
@@ -1248,6 +1264,5 @@ render();
 checkDue(true);
 requestAnimationFrame(() => setTimeout(playWelcome));
 if (localStorage.getItem('glam-welcome') === 'tour') startTour(); // the app was closed halfway
-$('#install').hidden = navigator.standalone !== false;
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');
