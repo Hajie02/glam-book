@@ -506,6 +506,7 @@ html[data-theme=dark] .leaflet-tile-pane { filter: var(--night-map); }
 #ask[open] { display: flex; flex-direction: column; }
 .keyboard #ask { height: calc(100dvh - var(--kb) - env(safe-area-inset-top) - 14px); margin-bottom: var(--kb); }
 #ask .sheet-bar { padding: 14px 16px 12px; }
+#ask-provider { margin: 0 20px 8px; color: var(--secondary); font-size: .85rem; text-align: center; text-wrap: balance; }
 #ask-log { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 8px 16px 16px; }
 #ask-log p { margin: 0 0 10px; overflow-wrap: anywhere; }
 .said { width: fit-content; max-width: 85%; margin-left: auto !important; padding: 10px 16px; border-radius: 22px 22px 6px 22px; background: var(--tint); color: var(--on-tint); }
