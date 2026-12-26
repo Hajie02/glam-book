@@ -31,6 +31,8 @@ final class BookController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private lazy var browser: WKWebView = {
         let config = WKWebViewConfiguration()
+        // App-bound browsing lets the existing service worker cache Glam Book for offline use.
+        config.limitsNavigationsToAppBoundDomains = true
         config.userContentController.addScriptMessageHandler(
             AppleChat(page: page), contentWorld: .page, name: "glamBookAI"
         )

@@ -88,6 +88,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Glam Book";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Find nearby coffee shops when you open the map.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo to save a client’s look.";
@@ -119,6 +120,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Glam Book";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Find nearby coffee shops when you open the map.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Take a photo to save a client’s look.";
