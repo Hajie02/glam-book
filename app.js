@@ -241,6 +241,7 @@ function widgets() {
     ${widget('wide', 'cafe', '', 'cup', 'Coffee', `<strong>${coffees()} today</strong><span>Find coffee shops near you</span><span class="cups">${icon('cup').repeat(Math.min(5, coffees()))}</span>`)}</div>`;
 }
 
+const appleChat = window.webkit?.messageHandlers?.glamBookAI;
 const screens = {
   jobs() {
     if (!S.jobs.length && !S.notes.length) {
@@ -308,11 +309,12 @@ const screens = {
         ${row('color', 'berry', 'Berry', color === 'berry', 'lipstick', 'berry')}${row('color', 'aqua', 'Aqua Splash', color === 'aqua', 'drop', 'aqua')}${row('color', 'custom', 'Custom Color', color === 'custom', 'palette')}
         <label class="line"><span class="grow">Accent Color</span><input type="color" id="accent" value="${esc(t.custom ?? CUSTOM)}"></label></div>
       <p class="note">Your color adjusts for contrast in Light and Dark Mode.</p>
-      ${PUSH_URL ? `<h2>Notifications</h2>
+      ${PUSH_URL && !appleChat ? `<h2>Notifications</h2>
       <div class="group"><label class="line"><span class="grow">Reminders and Jobs</span><input type="checkbox" role="switch" id="push" ${pushOn() ? 'checked' : ''}></label></div>
       <p class="note">Alerts you when a reminder is due, 1 hour before each job, and at 8 PM if your kit is not packed for tomorrow. Works even when this app is closed. They can show client names on the Lock Screen. Only the times leave this phone.</p>` : ''}
       <h2>Reminders</h2>
       <div class="group"><button class="line" data-act="reminders"><span class="grow">${reminders().length ? 'See Reminders' : 'Add a Reminder'}</span>${reminders().length ? `<span class="trail">${reminders().length}</span>` : ''}${icon('chevron')}</button></div>
+      ${appleChat ? '<p class="note">Reminder alerts appear only while Glam Book is open.</p>' : ''}
       ${PUSH_URL ? `<h2>Ask Glam Book</h2>
       <div class="group"><label class="line"><span class="grow">Online Chat</span><input type="checkbox" role="switch" id="chat" ${chatOn() ? 'checked' : ''}></label></div>
       <p class="note">${appleChat ? 'Leave Online Chat off to use Apple Intelligence on supported iPhones. ' : ''}${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
@@ -819,7 +821,9 @@ const TOUR = [
   ['clients', '#view .group', 'Clients', 'Keep skin type, allergies, past looks and photos. Tap a client to open them.'],
   ['money', '#view .group + .group', 'Money', 'See what you collected, spent and earned each month, and who still owes you.'],
   ['kit', '#view .group:has([data-kit])', 'Kit', 'Tick what you pack. The list unchecks itself when the day’s last job starts.'],
-  ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
+  appleChat
+    ? ['settings', '#view .group:has([data-act=reminders])', 'Reminders', 'See upcoming reminders here. Alerts appear while Glam Book is open.']
+    : ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
   ['settings', '#view .group:has([data-act=backup])', 'Backup', 'Everything stays on this phone only, so save a backup often.'],
 ];
 function exampleData() {
@@ -922,7 +926,6 @@ async function shareFile(file) {
 // --- assistant: assistant.js works out the answer, this shows it and saves after a Yes ---
 let talk, asking = false, chatLog = [], seen = new Map();
 const chatOn = () => PUSH_URL && localStorage.getItem('glam-chat') === 'on';
-const appleChat = window.webkit?.messageHandlers?.glamBookAI;
 const appleStatus = {
   available: 'Apple Intelligence · On this iPhone',
   disabled: 'Turn on Apple Intelligence in iPhone Settings for on-device chat.',
