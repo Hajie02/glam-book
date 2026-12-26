@@ -72,6 +72,10 @@ h2, #bar-title { font-weight: 600; font-variation-settings: "ROND" 100; }
 #bar .add { width: 44px; padding: 0; background: var(--tint); color: var(--on-tint); }
 h1 { font-size: 2.1rem; line-height: 1.2; margin: 4px 16px 10px; }
 
+#pull, .petal {
+  position: fixed; z-index: 1; top: calc(env(safe-area-inset-top) - 5px); left: calc(50% - 17px); width: 34px; height: 34px;
+  opacity: 0; pointer-events: none; --rose: light-dark(#f3a6ba, #e58aa3);
+}
 #date { margin: -8px 16px 12px; color: var(--secondary); font-size: .9rem; }
 /* Today card: the accent's bright tone with dark text, the same in Light and Dark */
 .today { background: var(--tint-dark, #ff86a5); color: var(--tint-dark-on, #3a0a18); border-radius: 22px; padding: 18px; margin-bottom: 14px; font-size: .9rem; }
@@ -405,6 +409,16 @@ input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; m
   flex: none; min-height: 54px; border-radius: 999px; background: var(--teal); color: var(--on-teal);
   font-size: 1.05rem; font-weight: 700; font-variation-settings: "ROND" 100;
 }
+
+/* Parts of a page rise into place as he scrolls to them. The tour measures them, so they hold still for it. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(:has(#tour[open])) :is(#view > :not(.widgets), .widgets > *) {
+      animation: reveal linear backwards; animation-timeline: view(); animation-range: cover 0px cover 190px;
+    }
+  }
+}
+@keyframes reveal { from { opacity: .2; transform: translateY(28px) scale(.95); } }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

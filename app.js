@@ -375,6 +375,39 @@ function stream(el) {
   Promise.allSettled(all).then(() => { el.textContent = text; });
 }
 
+// Pulling a page down past its top opens a blossom. Letting go of a full pull scatters small ones.
+// It only watches the finger, so scrolling stays the phone's own.
+let pullFrom = null, pulled = 0;
+const pullAt = () => ({ opacity: Math.min(1, pulled * 1.4), transform: `translateY(${pulled * 22}px) rotate(${pulled * 216}deg) scale(${.3 + pulled * .7})` });
+addEventListener('touchmove', e => {
+  if (e.touches.length > 1 || document.querySelector('dialog[open], .welcome, .onboarding') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const y = e.touches[0].clientY;
+  if (pullFrom === null || scrollY > 0) pullFrom = y; // counts from where the page reaches its top
+  pulled = Math.max(0, Math.min(1, (y - pullFrom) / 130));
+  Object.assign($('#pull').style, pullAt());
+}, { passive: true });
+const letGo = () => {
+  pullFrom = null;
+  if (!pulled) return;
+  const flower = $('#pull'), from = pullAt(), full = pulled === 1;
+  pulled = 0;
+  flower.removeAttribute('style');
+  flower.animate([from, { opacity: 0, transform: full ? 'translateY(22px) rotate(300deg) scale(1.5)' : 'none' }], { duration: 350, easing: 'ease-out' });
+  if (full) [-120, -75, -30, 25, 70, 115].forEach((x, i) => {
+    const small = flower.cloneNode(true);
+    small.removeAttribute('id');
+    small.classList.add('petal');
+    flower.after(small);
+    small.animate([
+      { opacity: 1, transform: 'translateY(22px) scale(.5)' },
+      { opacity: 1, transform: `translate(${x * .8}px, ${20 + i % 3 * 16}px) rotate(${x}deg) scale(.5)`, offset: .3, easing: 'ease-in' },
+      { opacity: 0, transform: `translate(${x * 1.2}px, ${230 + i % 3 * 50}px) rotate(${x * 3}deg) scale(.4)` },
+    ], { duration: 1300 + i % 3 * 200, easing: 'ease-out' }).finished.finally(() => small.remove());
+  });
+};
+addEventListener('touchend', letGo);
+addEventListener('touchcancel', letGo);
+
 // The small bar title appears once the large title scrolls under the bar.
 new IntersectionObserver(([e]) => $('#bar').classList.toggle('scrolled', !e.isIntersecting), { rootMargin: '-60px 0px 0px' })
   .observe($('#title'));
