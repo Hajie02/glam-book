@@ -241,6 +241,7 @@ function widgets() {
     ${widget('wide', 'cafe', '', 'cup', 'Coffee', `<strong>${coffees()} today</strong><span>Find coffee shops near you</span><span class="cups">${icon('cup').repeat(Math.min(5, coffees()))}</span>`)}</div>`;
 }
 
+const appleChat = window.webkit?.messageHandlers?.glamBookAI;
 const screens = {
   jobs() {
     if (!S.jobs.length && !S.notes.length) {
@@ -308,14 +309,15 @@ const screens = {
         ${row('color', 'berry', 'Berry', color === 'berry', 'lipstick', 'berry')}${row('color', 'aqua', 'Aqua Splash', color === 'aqua', 'drop', 'aqua')}${row('color', 'custom', 'Custom Color', color === 'custom', 'palette')}
         <label class="line"><span class="grow">Accent Color</span><input type="color" id="accent" value="${esc(t.custom ?? CUSTOM)}"></label></div>
       <p class="note">Your color adjusts for contrast in Light and Dark Mode.</p>
-      ${PUSH_URL ? `<h2>Notifications</h2>
+      ${PUSH_URL && !appleChat ? `<h2>Notifications</h2>
       <div class="group"><label class="line"><span class="grow">Reminders and Jobs</span><input type="checkbox" role="switch" id="push" ${pushOn() ? 'checked' : ''}></label></div>
       <p class="note">Alerts you when a reminder is due, 1 hour before each job, and at 8 PM if your kit is not packed for tomorrow. Works even when this app is closed. They can show client names on the Lock Screen. Only the times leave this phone.</p>` : ''}
       <h2>Reminders</h2>
       <div class="group"><button class="line" data-act="reminders"><span class="grow">${reminders().length ? 'See Reminders' : 'Add a Reminder'}</span>${reminders().length ? `<span class="trail">${reminders().length}</span>` : ''}${icon('chevron')}</button></div>
+      ${appleChat ? '<p class="note">Reminder alerts appear only while Glam Book is open.</p>' : ''}
       ${PUSH_URL ? `<h2>Ask Glam Book</h2>
       <div class="group"><label class="line"><span class="grow">Online Chat</span><input type="checkbox" role="switch" id="chat" ${chatOn() ? 'checked' : ''}></label></div>
-      <p class="note">${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
+      <p class="note">${appleChat ? 'Leave Online Chat off to use Apple Intelligence on supported iPhones. ' : ''}${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
       <h2>Directions</h2><div class="group">
         ${row('drive', 'apple', 'Apple Maps', driveApp() !== 'waze', 'locate')}${row('drive', 'waze', 'Waze', driveApp() === 'waze', 'car')}</div>
       <p class="note">Coffee stops start the drive by themselves. So do job addresses in Apple Maps. Waze shows a job address first, so check it and tap Go. Waze must be installed.</p>
@@ -349,7 +351,7 @@ function render() {
   if (!S.kit.length) kitEditing = false;
   $('#title').textContent = $('#bar-title').textContent = titles[tab];
   $('#date').hidden = tab !== 'jobs';
-  $('#install').hidden = touring || navigator.standalone !== false || !['jobs', 'clients', 'settings'].includes(tab);
+  $('#install').hidden = touring || !!appleChat || navigator.standalone !== false || !['jobs', 'clients', 'settings'].includes(tab);
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   $('#tools').innerHTML = tools[tab]();
   $('#view').innerHTML = screens[tab]();
@@ -819,7 +821,9 @@ const TOUR = [
   ['clients', '#view .group', 'Clients', 'Keep skin type, allergies, past looks and photos. Tap a client to open them.'],
   ['money', '#view .group + .group', 'Money', 'See what you collected, spent and earned each month, and who still owes you.'],
   ['kit', '#view .group:has([data-kit])', 'Kit', 'Tick what you pack. The list unchecks itself when the day’s last job starts.'],
-  ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
+  appleChat
+    ? ['settings', '#view .group:has([data-act=reminders])', 'Reminders', 'See upcoming reminders here. Alerts appear while Glam Book is open.']
+    : ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
   ['settings', '#view .group:has([data-act=backup])', 'Backup', 'Everything stays on this phone only, so save a backup often.'],
 ];
 function exampleData() {
@@ -922,17 +926,44 @@ async function shareFile(file) {
 // --- assistant: assistant.js works out the answer, this shows it and saves after a Yes ---
 let talk, asking = false, chatLog = [], seen = new Map();
 const chatOn = () => PUSH_URL && localStorage.getItem('glam-chat') === 'on';
+const appleStatus = {
+  available: 'Apple Intelligence · On this iPhone',
+  disabled: 'Turn on Apple Intelligence in iPhone Settings for on-device chat.',
+  preparing: 'Apple Intelligence is getting ready. Try again after the model downloads.',
+  unsupported: 'This device doesn’t support Apple Intelligence.',
+  unavailable: 'Apple Intelligence is currently unavailable.',
+};
+
+async function refreshProvider(action = 'status') {
+  const current = seen;
+  const status = await appleChat.postMessage({ action }).catch(() => 'unavailable');
+  if (current !== seen || !$('#ask').open) return false;
+  const label = $('#ask-provider');
+  label.hidden = false;
+  label.textContent = chatOn() ? 'Online Chat · Cloudflare' : appleStatus[status] ?? appleStatus.unavailable;
+  return status === 'available';
+}
 const CHAT_NOTE = 'What you type here goes to Cloudflare’s AI when this app can’t answer it alone. Cloudflare says it does not keep it or train AI with it. Saved client names, phone numbers, addresses and allergies are swapped for labels first. A name you have not saved as a client is sent as typed.';
 // Only words he typed in this chat are sent, never the lists in the app.
-async function chat(text, offline, ctx) {
+async function chat(text, offline, ctx, onDevice = false) {
+  // Check a name-only lookup without recording its spelling in the chat’s placeholder map.
+  if (onDevice && offline.client && /^\s*Person \d+[\s.!?]*$/.test(mask(text, S))) return offline;
+  const mine = seen, content = mask(text, S, mine).slice(0, 2000);
   const wait = document.createElement('p');
   wait.className = 'thinking';
   wait.textContent = 'Thinking…';
   $('#ask-log').append(wait);
   $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight);
-  const mine = seen, log = [...chatLog, { role: 'user', content: mask(text, S, mine).slice(0, 2000) }].slice(-7);
-  if (log[0].role !== 'user') log.shift();
   try {
+    if (onDevice) {
+      const answer = await appleChat.postMessage({ action: 'ask', text: content });
+      if (answer.status && seen === mine) $('#ask-provider').textContent = appleStatus[answer.status];
+      if (answer.error) return { ...offline, text: answer.error };
+      return { client: offline.client, options: offline.client ? offline.options : undefined,
+        text: unmask(answer.text, mine), long: true };
+    }
+    const log = [...chatLog, { role: 'user', content }].slice(-7);
+    if (log[0].role !== 'user') log.shift();
     const send = () => fetch(`${PUSH_URL}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: log }), signal: AbortSignal.timeout(25000) });
     const r = await send().catch(e => { if (e.name === 'TimeoutError') throw e; return send(); }); // a dropped connection gets one more try
     if (r.status === 429) return { ...offline, text: 'Too many messages at once. Wait a minute, then try again.' };
@@ -946,6 +977,10 @@ async function chat(text, offline, ctx) {
     if (mine === seen) chatLog = [...log, { role: 'assistant', content: said.slice(0, 2000) }];
     return { text: unmask(said, mine), long: true };
   } catch {
+    if (onDevice) {
+      if (seen === mine) await refreshProvider();
+      return { ...offline, text: appleStatus.unavailable };
+    }
     return { ...offline, text: navigator.onLine ? 'I couldn’t reach the online chat. Try again.' : 'You are offline, so I can only answer about this app.' };
   } finally {
     wait.remove();
@@ -974,6 +1009,7 @@ function answered(r) {
 }
 async function ask(text) {
   if (asking) return; // a double tap on Yes must not book twice
+  const current = seen;
   asking = true;
   try {
     const said = document.createElement('p');
@@ -987,16 +1023,20 @@ async function ask(text) {
     };
     if (text === 'Turn On Online Chat') {
       localStorage.setItem('glam-chat', 'on');
+      if (appleChat) refreshProvider();
       if (tab === 'settings') render();
       return answered({ text: 'Online chat is on. You can turn it off in Settings. What would you like to talk about?' });
     }
     let r = reply(text, ctx, talk);
     if (r.run) r = await runAsk(r.run);
-    else if (r.chat && chatOn()) r = await chat(text, r, ctx);
-    else if (r.chat && PUSH_URL && r.yes) r = { ...r, text: `I didn’t understand that. I can chat about anything if you turn on online chat. ${CHAT_NOTE}`, long: true, options: ['Turn On Online Chat', ...r.options.slice(0, 2)] };
-    answered(r);
+    else if (r.chat) {
+      if (chatOn()) r = await chat(text, r, ctx);
+      else if (appleChat && await refreshProvider()) r = await chat(text, r, ctx, true);
+      else if (PUSH_URL && r.yes) r = { ...r, text: `I didn’t understand that. I can chat about anything if you turn on online chat. ${CHAT_NOTE}`, long: true, options: ['Turn On Online Chat', ...r.options.slice(0, 2)] };
+    }
+    if (current === seen && $('#ask').open) answered(r);
   } finally {
-    asking = false;
+    if (current === seen) asking = false;
   }
 }
 const askAgain = confirm => ({ text: 'That was not saved. Try again?', confirm, talk: { confirm } });
@@ -1023,14 +1063,22 @@ async function runAsk(c) {
 }
 function openAsk(text) {
   talk = null;
+  asking = false;
   chatLog = [];
   seen = new Map();
   $('#ask-log').replaceChildren();
   $('#ask').showModal();
+  if (appleChat) {
+    $('#ask-provider').hidden = true;
+    refreshProvider('reset');
+  }
   if (text) ask(text); else answered(hello());
 }
 new ResizeObserver(() => $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight)).observe($('#ask-log')); // the keyboard opening must not hide the newest answer
-$('#ask').addEventListener('close', () => document.body.append($('#toast'))); // an Undo outlives the sheet
+$('#ask').addEventListener('close', () => {
+  document.body.append($('#toast')); // an Undo outlives the sheet
+  if (appleChat) appleChat.postMessage({ action: 'reset' }).catch(() => {});
+});
 $('#ask-form').addEventListener('submit', e => {
   e.preventDefault();
   const text = $('#ask-text').value.trim();
