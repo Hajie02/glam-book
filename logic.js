@@ -8,6 +8,23 @@ export const dialable = phone => {
   return to.length > 2 ? to : '';
 };
 
+// A link that starts driving. `to` is a street address, or { lat, lon }.
+// Waze promises to start by itself only for a position, so an address opens there as a search.
+// Apple Maps shows the route for 5 seconds before it starts. Its `start` needs iOS 18.4.
+export const driveLink = (to, app) => {
+  const place = encodeURIComponent(typeof to === 'string' ? to : `${to.lat},${to.lon}`);
+  if (app === 'waze') return typeof to === 'string' ? `https://waze.com/ul?q=${place}` : `https://waze.com/ul?ll=${place}&navigate=yes`;
+  return `https://maps.apple.com/directions?destination=${place}&mode=driving&start=5`;
+};
+
+// One road route as the map needs it, from an OSRM answer. Its minutes ignore traffic and run low (13 where Apple Maps said 20), so they are "at least". Throws when there is no usable route.
+export const readRoute = body => {
+  const { distance, duration, geometry } = body.routes[0], minutes = Math.max(1, Math.round(duration / 60));
+  if (!Number.isFinite(distance + duration) || geometry.coordinates.length < 2) throw new Error('No route');
+  const time = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  return { text: `${(distance / 1000).toFixed(1)} km by road, at least ${time}`, line: geometry.coordinates.map(([lon, lat]) => [lat, lon]) };
+};
+
 export const collected = j => (j.paid ? j.price : j.deposit);
 export const balance = j => j.price - collected(j);
 export const spent = j => j.expenses.reduce((sum, e) => sum + e.amount, 0);

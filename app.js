@@ -1,4 +1,4 @@
-import { today, dialable, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
+import { today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
 import { parseNote, stamp, calendarFile } from './notes.js';
 import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
 import './calendar.js';
@@ -172,6 +172,7 @@ const contact = (phone, name = '', round = false) => {
   const link = (app, label, art) => `<a href="${app}:${to}" ${round ? 'class="dial"' : ''} aria-label="${label}${who}">${round ? icon(art) : label}</a>`;
   return to && link('tel', 'Call', 'phone') + link('sms', 'Message', 'message');
 };
+const driveApp = () => localStorage.getItem('glam-drive') ?? 'apple';
 const jobGroup = j => {
   const c = client(j.clientId), reach = contact(c.phone, c.name) || `<button data-act="client" data-id="${esc(c.id)}" aria-label="Add number for ${esc(c.name)}">Add Number</button>`;
   return `<div class="group">
@@ -184,7 +185,7 @@ const jobGroup = j => {
       <span class="trail">${esc(day(j.date))}<br>${esc(j.time)}</span>${icon('chevron')}
     </button>
     <div class="line pills">${reach}
-      ${j.address ? `<a target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${encodeURIComponent(j.address)}">Directions</a>` : ''}
+      ${j.address ? `<a target="_blank" rel="noopener" href="${driveLink(j.address, driveApp())}">Directions</a>` : ''}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
     </div></div>`;
 };
@@ -307,6 +308,9 @@ const screens = {
       ${PUSH_URL ? `<h2>Ask Glam Book</h2>
       <div class="group"><label class="line"><span class="grow">Online Chat</span><input type="checkbox" role="switch" id="chat" ${chatOn() ? 'checked' : ''}></label></div>
       <p class="note">${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
+      <h2>Directions</h2><div class="group">
+        ${row('drive', 'apple', 'Apple Maps', driveApp() !== 'waze', 'locate')}${row('drive', 'waze', 'Waze', driveApp() === 'waze', 'car')}</div>
+      <p class="note">Coffee stops start the drive by themselves. So do job addresses in Apple Maps. Waze shows a job address first, so check it and tap Go. Waze must be installed.</p>
       <h2>Haptics</h2>
       <div class="group"><label class="line"><span class="grow">Haptic Feedback</span><input type="checkbox" role="switch" id="haptics" ${hapticsOn() ? 'checked' : ''}></label></div>
       <p class="note">A light tap you can feel when you press a button. Needs iOS 18 or later, with System Haptics on in iPhone Settings.</p>
@@ -655,32 +659,46 @@ async function setPush(on) {
 
 // --- coffee map: OpenStreetMap tiles, cafes from the Overpass API ---
 // shortcut: free shared servers meant for light use, switch to a paid map service if this goes beyond a few people
-let map, pins, cafes = [], cafeRun = 0;
+let map, pins, cafes = [], cafeRun = 0, from, routeRun = 0, routeAt = 0, road;
 const distance = m => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
 const pin = (name, cls, size) => L.divIcon({ html: name ? icon(name) : '', className: cls, iconSize: [size, size] });
-const cafeStatus = (text, retry) => {
-  $('#cafe-list').innerHTML = `<p class="cafe-status" role="status">${text}</p>${retry ? '<div class="group"><button class="line center tint" data-act="cafe">Try Again</button></div>' : ''}`;
+const TRY_AGAIN = '<button class="line center tint" data-act="cafe">Try Again</button>';
+const cafeStatus = (text, button) => {
+  $('#cafe-list').innerHTML = `<p class="cafe-status" role="status">${text}</p>${button ? `<div class="group">${button}</div>` : ''}`;
 };
 
-async function findCafes(here) {
-  for (const radius of [1000, 5000]) {
-    // Three decimals is about 100 m: close enough to search without sending the exact spot.
-    const near = `(around:${radius},${here.lat.toFixed(3)},${here.lon.toFixed(3)})`;
-    const r = await fetch('https://overpass-api.de/api/interpreter', {
-      method: 'POST',
-      body: new URLSearchParams({ data: `[out:json][timeout:20];(nwr[amenity=cafe]${near};nwr[shop=coffee]${near};);out center tags 500;` }),
-      signal: AbortSignal.timeout(25000),
-    });
-    if (!r.ok) throw new Error(`Overpass ${r.status}`);
-    const body = await r.json();
-    if (body.remark) throw new Error(body.remark);
-    const found = nearestCafes(body.elements, here);
-    if (found.length >= 5 || radius === 5000) return found;
+async function searchCafes(here, radius) {
+  // Three decimals is about 100 m: close enough to search without sending the exact spot.
+  const near = `(around:${radius},${here.lat.toFixed(3)},${here.lon.toFixed(3)})`;
+  const r = await fetch('https://overpass-api.de/api/interpreter', {
+    method: 'POST',
+    body: new URLSearchParams({ data: `[out:json][timeout:20];(nwr[amenity=cafe]${near};nwr[shop=coffee]${near};);out center tags 500;` }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw new Error(`Overpass ${r.status}`);
+  const body = await r.json();
+  if (body.remark) throw new Error(body.remark);
+  return nearestCafes(body.elements, here);
+}
+// Looks farther out until there are five to choose from. He drives, so 30 km is still useful.
+async function findCafes(here, stale) {
+  let found = [];
+  for (const radius of [1000, 5000, 15000, 30000]) {
+    try {
+      found = await searchCafes(here, radius);
+    } catch (e) {
+      if (!found.length) throw e; // a wider search failed, so show the few already found
+      break;
+    }
+    if (found.length >= 5 || stale()) break;
+    if (radius === 5000) cafeStatus('Few shops close by. Looking farther out…');
   }
+  return found;
 }
 
 async function openCafe() {
   const run = ++cafeRun;
+  routeRun++; // a route still loading belongs to the old list
   const stale = () => run !== cafeRun || !$('#cafe').open;
   if (!$('#cafe').open) $('#cafe').showModal();
   cafeStatus('Finding where you are…');
@@ -692,7 +710,7 @@ async function openCafe() {
   } catch (e) {
     if (!stale()) cafeStatus(e.code === 1
       ? 'Location is off for this app. Allow it in Settings, under Privacy &amp; Security, Location Services, Safari Websites.'
-      : 'Cannot find your location. Go near a window or outside.', true);
+      : 'Cannot find your location. Go near a window or outside.', TRY_AGAIN);
     return;
   }
   if (stale()) return;
@@ -708,27 +726,28 @@ async function openCafe() {
       }).addTo(map);
       pins = L.layerGroup().addTo(map);
     }
+    from = here;
     map.invalidateSize();
     map.setView([here.lat, here.lon], 16);
     pins.clearLayers();
     L.marker([here.lat, here.lon], { icon: pin('', 'me', 20), interactive: false, keyboard: false }).addTo(pins);
-    const found = (await findCafes(here)).slice(0, 40);
+    const found = (await findCafes(here, stale)).slice(0, 40);
     if (stale()) return;
     cafes = found;
   } catch {
-    if (!stale()) cafeStatus('Cannot load coffee shops. The map service may be busy, or you may be offline.', true);
+    if (!stale()) cafeStatus('Cannot load coffee shops. The map service may be busy, or you may be offline.', TRY_AGAIN);
     return;
   }
-  if (!cafes.length) return cafeStatus('No coffee shops on the map within 5 km.', true);
+  if (!cafes.length) return cafeStatus('No coffee shops on this map within 30 km. Apple Maps may list more.', '<a class="line center tint" target="_blank" rel="noopener" href="https://maps.apple.com/?q=coffee">Search Apple Maps</a>');
   cafes.forEach((c, i) => {
     c.marker = L.marker([c.lat, c.lon], { icon: pin('cup', 'pin', 36), title: c.name, alt: c.name }).on('click', () => pickCafe(i)).addTo(pins);
   });
   $('#cafe-list').innerHTML = `<div class="group">${cafes.map((c, i) => `<div class="line" id="cafe-${i}">
       <button class="grow" data-act="cafe-pick" data-id="${i}"><span class="name">${esc(c.name)}</span>
         <span class="sub">${distance(c.meters)}${c.address ? `, ${esc(c.address)}` : ''}</span>
-        ${c.hours ? `<span class="sub aside">Hours: ${esc(c.hours)}</span>` : ''}</button>
-      <a class="go" target="_blank" rel="noopener" aria-label="Directions to ${esc(c.name)}" href="https://maps.apple.com/?daddr=${c.lat},${c.lon}&dirflg=d">Go</a></div>`).join('')}</div>
-    <p class="note">Shops and hours come from OpenStreetMap and may be out of date. Your location goes to OpenStreetMap services to load this map. Client details are never sent.</p>`;
+        ${c.hours ? `<span class="sub aside">Hours: ${esc(c.hours)}</span>` : ''}<span class="sub route" aria-live="polite"></span></button>
+      <a class="go" target="_blank" rel="noopener" aria-label="Directions to ${esc(c.name)}" href="${driveLink(c, driveApp())}">Go</a></div>`).join('')}</div>
+    <p class="note">Tap a shop to see the road there. Shops, hours and roads come from OpenStreetMap and may be out of date. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/fixthemap">Report a map error</a>. Your location goes to OpenStreetMap services to load this map and its routes. Client details are never sent.</p>`;
   map.fitBounds(L.latLngBounds([[here.lat, here.lon], ...cafes.slice(0, 5).map(c => [c.lat, c.lon])]), { padding: [36, 36], maxZoom: 17 });
 }
 
@@ -740,6 +759,34 @@ function pickCafe(i) {
   });
   map.panTo([cafes[i].lat, cafes[i].lon]);
   $(`#cafe-${i}`).scrollIntoView({ block: 'nearest' });
+  showRoute(i);
+}
+
+// Draws the road to a shop. Only a preview: Go opens the app that guides him.
+// shortcut: a free shared server that allows one request a second and no heavy use, switch to a paid one if this goes beyond a few people
+async function showRoute(i) {
+  const c = cafes[i], run = ++routeRun, say = text => { $(`#cafe-${i} .route`).textContent = text; };
+  road?.remove();
+  cafes.forEach((other, n) => { $(`#cafe-${n} .route`).textContent = other.route?.text ?? ''; });
+  try {
+    if (!c.route) {
+      say('Finding the road…');
+      await new Promise(r => setTimeout(r, Math.max(0, routeAt + 1100 - Date.now())));
+      if (run !== routeRun) return;
+      routeAt = Date.now();
+      const spot = p => `${p.lon.toFixed(3)},${p.lat.toFixed(3)}`; // about 100 m, as in the search
+      const r = await fetch(`https://routing.openstreetmap.de/routed-car/route/v1/driving/${spot(from)};${c.lon.toFixed(5)},${c.lat.toFixed(5)}?overview=full&geometries=geojson`, { signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error(`Route ${r.status}`);
+      c.route = readRoute(await r.json());
+    }
+    if (run !== routeRun) return;
+    say(c.route.text);
+    road = L.polyline(c.route.line, { className: 'road', interactive: false }).addTo(pins);
+    map.fitBounds(road.getBounds(), { padding: [36, 36], maxZoom: 17 });
+    $(`#cafe-${i}`).scrollIntoView({ block: 'nearest' });
+  } catch {
+    if (run === routeRun) say('Cannot show the road now. Go still works.');
+  }
 }
 
 // --- first-time tour: the real pages with example data, one part at a time. Nothing here is ever saved ---
@@ -747,7 +794,7 @@ const EXAMPLE_NOTE = 'Remind me to call Ana tomorrow at 3pm';
 const TOUR = [
   ['jobs', '.today', 'Your day at a glance', 'See what is done, overdue, due today and coming up.'],
   ['jobs', '#tools .add', 'Add a booking', 'Tap + for a new job: client, date, address, price, deposit and expenses.'],
-  ['jobs', '.group:has(.pills)', 'Each job', 'Allergies show in red. Directions opens Apple Maps, and Mark Paid clears the balance.'],
+  ['jobs', '.group:has(.pills)', 'Each job', 'Allergies show in red. Directions starts the drive, and Mark Paid clears the balance.'],
   ['jobs', '#composer', 'Notes and reminders', 'Write it like you say it. The app finds the day, the time and the client.'],
   ['jobs', '#coffee', 'Coffee nearby', 'Tap the cup for a map of coffee shops near you, and to count your cups today.'],
   ['clients', '#view .group', 'Clients', 'Keep skin type, allergies, past looks and photos. Tap a client to open them.'],
@@ -1039,6 +1086,7 @@ const actions = {
   'note-delete': id => remove('notes', id, 'Note deleted'),
   'notes-all': () => { allNotes = !allNotes; render(); },
   calendar: id => toCalendar(S.notes.find(n => n.id === id)),
+  drive: app => { localStorage.setItem('glam-drive', app); render(); },
   look: look => { setTheme({ look }); render(); },
   color: color => { setTheme({ color }); render(); },
   ask: () => openAsk(),
