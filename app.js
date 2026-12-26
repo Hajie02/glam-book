@@ -946,9 +946,9 @@ async function refreshProvider(action = 'status') {
 const CHAT_NOTE = 'What you type here goes to Cloudflare’s AI when this app can’t answer it alone. Cloudflare says it does not keep it or train AI with it. Saved client names, phone numbers, addresses and allergies are swapped for labels first. A name you have not saved as a client is sent as typed.';
 // Only words he typed in this chat are sent, never the lists in the app.
 async function chat(text, offline, ctx, onDevice = false) {
+  // Check a name-only lookup without recording its spelling in the chat’s placeholder map.
+  if (onDevice && offline.client && /^\s*Person \d+[\s.!?]*$/.test(mask(text, S))) return offline;
   const mine = seen, content = mask(text, S, mine).slice(0, 2000);
-  // A name alone opens client shortcuts. A draft revision can also mention a client.
-  if (onDevice && offline.client && /^\s*Person \d+[\s.!?]*$/.test(content)) return offline;
   const wait = document.createElement('p');
   wait.className = 'thinking';
   wait.textContent = 'Thinking…';
