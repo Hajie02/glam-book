@@ -2,6 +2,12 @@
 export const today = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+// The first number typed, as a phone link needs it: digits and a leading +. '' when there is none to call.
+export const dialable = phone => {
+  const to = (phone ?? '').match(/\+?[\d(][\d\s().-]*/)?.[0].replace(/[^\d+]/g, '') ?? '';
+  return to.length > 2 ? to : '';
+};
+
 export const collected = j => (j.paid ? j.price : j.deposit);
 export const balance = j => j.price - collected(j);
 export const spent = j => j.expenses.reduce((sum, e) => sum + e.amount, 0);
@@ -26,8 +32,40 @@ export function splitJobs(jobs, day) {
   };
 }
 
+export const greeting = (name, hour) =>
+  (name ? `Hi, ${name}!` : `Good ${hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening'}!`);
+
+// Jobs on each of the seven days from `day`.
+export function weekAhead(jobs, day) {
+  const [y, m, d] = day.split('-').map(Number);
+  return Array.from({ length: 7 }, (_, i) => {
+    const date = today(new Date(y, m - 1, d + i));
+    return { date, count: jobs.filter(j => j.date === date).length };
+  });
+}
+
+// The day at a glance. `now` is local time as text, like a reminder's `at`. A job is done once it has started and is fully paid.
+// Finished reminders are deleted, so today's number of them comes in as `finished`.
+export function dayTasks(jobs, notes, finished, now) {
+  const day = now.slice(0, 10), rows = notes.filter(n => n.at);
+  const jobsToday = jobs.filter(j => j.date === day);
+  const jobsDone = jobsToday.filter(j => `${j.date}T${j.time}` <= now && !balance(j)).length;
+  const later = rows.filter(n => n.at > now);
+  const done = jobsDone + finished, overdue = rows.length - later.length;
+  const dueToday = jobsToday.length - jobsDone + later.filter(n => n.at.startsWith(day)).length;
+  return {
+    done, overdue, dueToday,
+    total: done + overdue + dueToday, // so a reminder left from an earlier day still counts
+    upcoming: jobs.filter(j => j.date > day).length + later.filter(n => !n.at.startsWith(day)).length,
+  };
+}
+
 const amount = n => Number.isFinite(n) && n >= 0;
 const list = (x, ok) => Array.isArray(x) && x.every(r => r && typeof r.id === 'string' && ok(r));
+
+const counter = m => typeof m.date === 'string' && amount(m.count);
+// Small records the app keeps for itself. Unknown ones pass: a newer version may add some, and refusing them would lose the whole backup.
+const META = new Map([['coffee', counter], ['finished', counter], ['profile', m => typeof m.name === 'string'], ['shown', m => Array.isArray(m.keys)]]);
 
 export function validBackup(b) {
   if (!b || b.app !== 'glam-book') return false;
@@ -39,7 +77,7 @@ export function validBackup(b) {
       && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount)))
     && list(b.kit, k => typeof k.name === 'string')
     && list(b.notes ?? [], n => typeof n.text === 'string' && typeof n.clientId === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$/.test(n.at))
-    && list(b.meta, m => m.id === 'coffee' && typeof m.date === 'string' && amount(m.count));
+    && list(b.meta, m => META.get(m.id)?.(m) ?? true);
 }
 
 // Straight-line metres. Good to well under 1% at city distances.

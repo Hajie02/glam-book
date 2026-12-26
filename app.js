@@ -1,10 +1,66 @@
-import { today, balance, spent, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
+import { today, dialable, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
 import { parseNote, stamp, calendarFile } from './notes.js';
+import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
+import './calendar.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const money = n => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 const day = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+
+// --- first launch: the lipstick draws a line and the name follows it, then one question ---
+let playWelcome = () => {};
+if (document.documentElement.classList.contains('welcome')) {
+  const root = document.documentElement, w = $('#welcome'), o = $('#onboard'), name = [...'Glam Book'];
+  $('.letters').append(...name.map((c, i) => {
+    const s = document.createElement('span'), x = i / name.length;
+    s.textContent = c;
+    // When the lipstick, easing in and out, passes this letter.
+    s.style.animationDelay = `${.3 + 1.3 * (x < .5 ? Math.sqrt(x / 2) : 1 - Math.sqrt((1 - x) / 2))}s`;
+    return s;
+  }));
+  const go = () => w.classList.add('play');
+  // Called once the app has loaded: work or a font arriving midway would make it stutter.
+  playWelcome = () => {
+    // Someone who already has data is not new, so an update never greets them.
+    if (localStorage.getItem('glam-welcome') === 'replay' || !Object.values(S).some(rows => rows.length)) return document.fonts.load('850 3rem Allo').then(go, go);
+    done();
+    root.classList.remove('onboarding');
+  };
+  const done = (next = 'done') => {
+    localStorage.setItem('glam-welcome', next);
+    root.classList.remove('welcome');
+  };
+  const fade = el => el.animate({ opacity: [1, 0] }, { duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350, easing: 'ease-out', fill: 'forwards' }).finished;
+  setTimeout(go, 2500);
+  w.addEventListener('click', () => {
+    root.classList.add('onboarding');
+    o.inert = true; // a double tap must not reach Continue underneath
+    fade(w).then(() => {
+      w.remove();
+      o.inert = false;
+      o.querySelector('h1').focus({ preventScroll: true });
+    });
+  }, { once: true });
+
+  const finish = async typed => {
+    o.inert = true;
+    document.activeElement?.blur();
+    if (typed && await saveName(typed)) render();
+    done('tour');
+    await fade(o);
+    root.classList.remove('onboarding');
+    startTour();
+  };
+  // Clears a name saved earlier, so a replay ends like a new user's Skip.
+  $('#skip').onclick = async () => { o.inert = true; if (myName() && await saveName('')) render(); finish(''); };
+  o.addEventListener('submit', e => { e.preventDefault(); finish($('#your-name').value.trim()); });
+  // A tap outside the name closes the keyboard.
+  o.addEventListener('click', e => { if (!e.target.closest('button, label')) $('#your-name').blur(); });
+  window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(() => {
+    if (document.activeElement === $('#your-name')) $('.ob-field').scrollIntoView({ block: 'center' });
+  }));
+}
 
 // --- storage: everything stays in this phone's IndexedDB ---
 const STORES = ['clients', 'jobs', 'kit', 'meta', 'notes'];
@@ -15,6 +71,7 @@ const db = await new Promise((resolve, reject) => {
   r.onsuccess = () => resolve(r.result);
   r.onerror = () => reject(r.error);
 }).catch(e => {
+  document.documentElement.classList.remove('welcome', 'onboarding'); // or it would hide this message
   $('#view').textContent = 'Cannot open storage on this device. Turn off Private Browsing and try again.';
   throw e;
 });
@@ -38,8 +95,9 @@ function say(text, label, run) {
 }
 
 // shortcut: all photos load into memory, move them to their own store past a few hundred photos
-let S = {};
+let S = {}, touring = false;
 async function load() {
+  if (touring) return; // the tour shows example data and loads the real data again when it ends
   const t = db.transaction(STORES);
   const all = await Promise.all(STORES.map(s => new Promise((resolve, reject) => {
     const r = t.objectStore(s).getAll();
@@ -50,7 +108,7 @@ async function load() {
 }
 
 // All writes in one call succeed or fail together. Returns false when nothing was saved.
-async function write(change) {
+async function write(change, redraw = true) {
   try {
     await new Promise((resolve, reject) => {
       const t = db.transaction(STORES, 'readwrite');
@@ -63,9 +121,19 @@ async function write(change) {
     return false;
   }
   await load();
-  render();
+  if (redraw) render();
   syncPush();
   return true;
+}
+
+// Kept with the other data, so a backup includes it. No redraw: that would swallow the tap that left the field.
+const myName = () => S.meta.find(m => m.id === 'profile')?.name ?? '';
+async function saveName(name) {
+  // Shown at once: the tap that left the field may draw the next page before the save ends.
+  S.meta = [...S.meta.filter(m => m.id !== 'profile'), ...(name ? [{ id: 'profile', name }] : [])];
+  if (await write(s => (name ? s('meta').put({ id: 'profile', name }) : s('meta').delete('profile')), false)) return true;
+  await load();
+  return false;
 }
 
 // --- screens ---
@@ -97,8 +165,13 @@ const section = (title, rows) => (rows.length ? `<h2>${title}</h2><div class="gr
 
 const empty = (title, text) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}</div>`;
 
+// The iPhone's own apps take over from here. Messages picks iMessage or SMS by itself.
+const contact = (phone, name = '') => {
+  const to = dialable(phone), who = name && ` ${esc(name)}`;
+  return to && `<a href="tel:${to}" aria-label="Call${who}">Call</a><a href="sms:${to}" aria-label="Message${who}">Message</a>`;
+};
 const jobGroup = j => {
-  const c = client(j.clientId);
+  const c = client(j.clientId), reach = contact(c.phone, c.name);
   return `<div class="group">
     <button class="line" data-act="job" data-id="${esc(j.id)}">
       <span class="grow"><span class="name">${esc(c.name)}</span>
@@ -108,13 +181,13 @@ const jobGroup = j => {
         <span class="sub">${balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'}</span></span>
       <span class="trail">${esc(day(j.date))}<br>${esc(j.time)}</span>${icon('chevron')}
     </button>
-    ${j.address || balance(j) ? `<div class="line pills">
+    ${j.address || reach || balance(j) ? `<div class="line pills">${reach}
       ${j.address ? `<a target="_blank" rel="noopener" href="https://maps.apple.com/?daddr=${encodeURIComponent(j.address)}">Directions</a>` : ''}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
     </div>` : ''}</div>`;
 };
 
-const titles = { jobs: 'Home', clients: 'Clients', money: 'Money', kit: 'Kit', settings: 'Settings' };
+const titles = { jobs: 'Today', clients: 'Clients', money: 'Money', kit: 'Kit', settings: 'Settings' };
 const addButton = (act, label) => `<button class="glass add" data-act="${act}" aria-label="${label}">${icon('plus')}</button>`;
 const tools = {
   jobs: () => addButton('job', 'New job'),
@@ -125,13 +198,55 @@ const tools = {
     + addButton('kit-add', 'New kit item'),
 };
 
+const ring = (percent, text) => `<span class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/>${
+  percent ? `<circle cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="${percent} 100"/>` : ''}</svg><span>${text}</span></span>`;
+const finished = () => S.meta.find(m => m.id === 'finished' && m.date === today())?.count ?? 0;
+function dayCard() {
+  const t = dayTasks(S.jobs, S.notes, finished(), stamp(new Date()));
+  const percent = t.total ? Math.round(t.done / t.total * 100) : 0;
+  const stat = (n, name) => `<div><strong>${n}</strong>${name}</div>`;
+  return `<section class="today" aria-label="Today at a glance">
+    <div class="today-top"><div class="today-text"><p>${esc(greeting(myName(), new Date().getHours()))}</p>
+        ${t.total ? `<strong>${t.done} of ${t.total}</strong>` : ''}<p>${t.total ? 'Tasks completed' : 'Nothing planned today'}</p></div>
+      ${t.total ? ring(percent, `${percent}%`) : ''}</div>
+    <div class="today-stats">${stat(t.overdue, 'Overdue')}${stat(t.dueToday, 'Due today')}${stat(t.upcoming, 'Upcoming')}</div></section>`;
+}
+
+const nextJob = () => S.jobs.filter(j => startOf(j) > Date.now()).sort((a, b) => startOf(a) - startOf(b))[0];
+// Home shows its lists or these six widgets. The tour explains the lists, so it always shows those.
+const showWidgets = () => !touring && localStorage.getItem('glam-home') === 'widgets';
+function widgets() {
+  const widget = (size, act, id, art, title, body) =>
+    `<button class="widget ${size}" data-act="${act}" data-id="${esc(id)}"><span class="widget-head">${icon(art)}${title}</span>${body}</button>`;
+  const job = nextJob(), who = job && client(job.clientId), t = monthTotals(S.jobs, today().slice(0, 7));
+  const inKit = S.kit.filter(k => packed(k, S.jobs)).length, due = reminders(), week = weekAhead(S.jobs, today());
+  const most = Math.max(1, ...week.map(d => d.count)), booked = week.reduce((n, d) => n + d.count, 0);
+  return `<div class="widgets">
+    ${widget('wide accent', 'job', job?.id, 'calendar', 'Next Job', job
+      ? `<strong>${esc(who.name)}</strong><span>${esc([when(`${job.date}T${job.time}`), job.service].filter(Boolean).join(', '))}</span>${who.allergies ? `<span class="widget-warn">${icon('warning')}Allergies: ${esc(who.allergies)}</span>` : ''}`
+      : '<strong>Nothing booked</strong><span>Tap to add a job</span>')}
+    ${widget('', 'go', 'money', 'money', 'This Month', `<strong>${money(t.profit)}</strong><span>Profit</span><span>${money(t.unpaid)} unpaid</span>`)}
+    ${widget('tall', 'reminders', '', 'bell', 'Reminders', due.length
+      ? due.slice(0, 4).map(n => `<span class="widget-row"><b>${esc(n.text)}</b><span class="${isDue(n) ? 'due' : ''}">${esc(when(n.at))}</span></span>`).join('') + (due.length > 4 ? `<span>${due.length - 4} more</span>` : '')
+      : '<strong>None</strong><span>Tap to add one</span>')}
+    ${widget('', 'go', 'kit', 'kit', 'Kit', S.kit.length ? ring(Math.round(inKit / S.kit.length * 100), `${inKit}/${S.kit.length}`) : '<strong>Empty</strong><span>Tap to add items</span>')}
+    ${widget('large', 'home', 'list', 'calendar', 'Next 7 Days', `<strong>${booked} ${booked === 1 ? 'job' : 'jobs'}</strong><span class="week">${week.map((d, i) => {
+      const date = new Date(`${d.date}T00:00`);
+      return `<span class="${i ? '' : 'now'}"><span class="bar">${d.count ? `<b>${d.count}</b>` : ''}<i data-size="${d.count / most}"></i></span><span>${date.toLocaleDateString(undefined, { weekday: 'short' })}</span><b>${date.getDate()}</b></span>`;
+    }).join('')}</span>`)}
+    ${widget('wide', 'cafe', '', 'cup', 'Coffee', `<strong>${coffees()} today</strong><span>Find coffee shops near you</span><span class="cups">${icon('cup').repeat(Math.min(5, coffees()))}</span>`)}</div>`;
+}
+
 const screens = {
   jobs() {
-    if (!S.jobs.length && !S.notes.length) return empty('Nothing Yet', 'Tap + to add a booking, or write a note below.');
+    if (!S.jobs.length && !S.notes.length) return dayCard() + empty('Nothing Yet', 'Tap + to add a booking, or write a note below.');
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
     const g = splitJobs(S.jobs, today());
-    return `${section('Reminders', reminders().map(noteRow))}
-      <h2>Today</h2>${g.today.map(jobGroup).join('') || '<div class="group"><p class="line sub aside">No jobs today. Coffee time.</p></div>'}
+    const choice = (id, name) => `<button data-act="home" data-id="${id}" aria-pressed="${showWidgets() === (id === 'widgets')}">${name}</button>`;
+    const top = `${dayCard()}<div class="segment" role="group" aria-label="Home view">${choice('list', 'List')}${choice('widgets', 'Widgets')}</div>`;
+    if (showWidgets()) return top + widgets();
+    return `${top}${section('Reminders', reminders().map(noteRow)).replace('<h2>', '<h2 id="reminders">')}
+      <h2>Jobs Today</h2>${g.today.map(jobGroup).join('') || '<div class="group"><p class="line sub aside">No jobs today. Coffee time.</p></div>'}
       ${g.upcoming.length ? `<h2>Upcoming</h2>${g.upcoming.map(jobGroup).join('')}` : ''}
       ${section('Notes', [...plain.slice(0, allNotes ? undefined : 3).map(noteRow),
         ...(plain.length > 3 ? [`<button class="line tint" data-act="notes-all">${allNotes ? 'Show Less' : `Show All ${plain.length}`}</button>`] : [])])}
@@ -156,7 +271,7 @@ const screens = {
         <span class="trail">${money(j.price)}<br>${esc(day(j.date))}</span>${icon('chevron')}</button>`).join('')}</div>` : ''}`;
   },
   kit() {
-    const next = S.jobs.filter(j => startOf(j) > Date.now()).sort((a, b) => startOf(a) - startOf(b))[0];
+    const next = nextJob();
     const card = next ? `<h2>Next Job</h2><div class="group"><button class="line" data-act="job" data-id="${esc(next.id)}">
         <span class="grow"><span class="name">${esc(client(next.clientId).name)}</span>
           ${next.service ? `<span class="sub aside">${esc(next.service)}</span>` : ''}
@@ -172,7 +287,9 @@ const screens = {
     const t = readTheme(), color = t.color ?? 'berry';
     const row = (act, id, name, on, art, cls = '') => `<button class="line" data-act="${act}" data-id="${id}" aria-pressed="${on}">
       <span class="art ${cls}">${icon(art)}</span><span class="grow">${name}</span>${on ? `<span class="tick">${icon('tick')}</span>` : ''}</button>`;
-    return `<h2>Appearance</h2><div class="group">
+    return `<h2>Name</h2><div class="group"><label class="line"><span class="art">${icon('person')}</span>
+        <input id="my-name" aria-label="Name" value="${esc(myName())}" placeholder="Enter your name" maxlength="60" autocomplete="name" autocapitalize="words" enterkeyhint="done"></label></div>
+      <h2>Appearance</h2><div class="group">
         ${row('look', '', 'System', !t.look, 'half')}${row('look', 'light', 'Light', t.look === 'light', 'sun')}${row('look', 'dark', 'Dark', t.look === 'dark', 'moon')}</div>
       <h2>Main Color</h2><div class="group">
         ${row('color', 'berry', 'Berry', color === 'berry', 'lipstick', 'berry')}${row('color', 'aqua', 'Aqua Splash', color === 'aqua', 'drop', 'aqua')}${row('color', 'custom', 'Custom Color', color === 'custom', 'palette')}
@@ -181,9 +298,23 @@ const screens = {
       ${PUSH_URL ? `<h2>Notifications</h2>
       <div class="group"><label class="line"><span class="grow">Reminders and Jobs</span><input type="checkbox" role="switch" id="push" ${pushOn() ? 'checked' : ''}></label></div>
       <p class="note">Alerts you when a reminder is due, 1 hour before each job, and at 8 PM if your kit is not packed for tomorrow. Works even when this app is closed. They can show client names on the Lock Screen. Only the times leave this phone.</p>` : ''}
+      <h2>Reminders</h2>
+      <div class="group"><button class="line" data-act="reminders"><span class="grow">${reminders().length ? 'See Reminders' : 'Add a Reminder'}</span>${reminders().length ? `<span class="trail">${reminders().length}</span>` : ''}${icon('chevron')}</button></div>
+      ${PUSH_URL ? `<h2>Ask Glam Book</h2>
+      <div class="group"><label class="line"><span class="grow">Online Chat</span><input type="checkbox" role="switch" id="chat" ${chatOn() ? 'checked' : ''}></label></div>
+      <p class="note">${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
+      <h2>Haptics</h2>
+      <div class="group"><label class="line"><span class="grow">Haptic Feedback</span><input type="checkbox" role="switch" id="haptics" ${hapticsOn() ? 'checked' : ''}></label></div>
+      <p class="note">A light tap you can feel when you press a button. Needs iOS 18 or later, with System Haptics on in iPhone Settings.</p>
       <h2>Backup</h2>
       <div class="group"><button class="line tint" data-act="backup">Save Backup</button><button class="line tint" data-act="restore">Restore Backup</button></div>
-      <p class="note">Your clients, jobs and notes are stored only on this phone. Save a backup often. The file contains client details, so keep it private.</p>`;
+      <p class="note">Your clients, jobs and notes are stored only on this phone. Save a backup often. The file contains client details, so keep it private.</p>
+      <h2>Help</h2>
+      <div class="group"><button class="line tint" data-act="tour">Take the Tour</button></div>
+      <p class="note">Shows what each part of the app does, with example data. Your own data is not changed.</p>
+      <h2>Testing</h2>
+      <div class="group"><button class="line tint" data-act="replay">Replay Onboarding</button></div>
+      <p class="note">Plays the welcome screens again. Skip clears your name. Clients, jobs and notes stay.</p>`;
   },
 };
 const AQUA = '#4fb3bf', CUSTOM = '#0a7d5a';
@@ -200,8 +331,11 @@ const coffees = () => S.meta.find(m => m.id === 'coffee' && m.date === today())?
 function render() {
   if (!S.kit.length) kitEditing = false;
   $('#title').textContent = $('#bar-title').textContent = titles[tab];
+  $('#date').hidden = tab !== 'jobs';
+  $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   $('#tools').innerHTML = tools[tab]();
   $('#view').innerHTML = screens[tab]();
+  document.querySelectorAll('.week i').forEach(bar => { bar.style.height = `calc((100% - 1.5em) * ${bar.dataset.size})`; }); // the page's security rule bans style in markup
   $('#coffee').innerHTML = `${icon('cup')}${coffees()}`;
   $('#coffee').setAttribute('aria-label', `Find coffee. ${coffees()} today`);
   $('#coffee-count').textContent = coffees();
@@ -210,6 +344,37 @@ function render() {
   document.querySelectorAll('nav button').forEach(b =>
     b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
+
+// A page's parts rise into place one after another, and the tapped icon moves: the gear turns, the others hop.
+// Only on a tap, never on a redraw, so ticking an item does not replay it. Only transform and opacity, to stay smooth.
+function arrive(button, changed) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  button.querySelector('svg').animate({ transform: tab === 'settings' ? ['none', 'rotate(120deg)'] : ['none', 'translateY(-5px) scale(1.14)', 'translateY(1px) scale(.97)', 'none'] },
+    { duration: 450, easing: 'cubic-bezier(.3, .7, .3, 1)' });
+  if (changed) rise([$('#title'), $('#date'), ...$('#view').querySelectorAll(':scope > :not(.widgets), .widgets > *')]);
+}
+function rise(parts, wait = 0) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  [...parts].slice(0, 14).forEach((el, i) =>
+    el.animate({ opacity: [0, 1], transform: ['translateY(16px)', 'none'] }, { duration: 380, delay: wait + i * 28, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'backwards' }));
+}
+// Text just written arrives word by word, each one sharpening out of a blur.
+function stream(el) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const text = el.textContent, words = text.split(/(\s+)/).map((part, i) => {
+    if (i % 2) return part; // the space between two words
+    const s = document.createElement('span');
+    s.className = 'word';
+    s.textContent = part;
+    return s;
+  });
+  el.replaceChildren(...words);
+  const spans = [...el.children], step = Math.min(90, 1500 / spans.length); // a long note takes no longer than 2 seconds
+  const all = spans.map((s, i) => s.animate({ opacity: [0, 1], filter: ['blur(8px)', 'blur(0)'], transform: ['translateY(4px)', 'none'] },
+    { duration: 450, delay: i * step, easing: 'ease-out', fill: 'backwards' }).finished);
+  Promise.allSettled(all).then(() => { el.textContent = text; });
+}
+
 // The small bar title appears once the large title scrolls under the bar.
 new IntersectionObserver(([e]) => $('#bar').classList.toggle('scrolled', !e.isIntersecting), { rootMargin: '-60px 0px 0px' })
   .observe($('#title'));
@@ -218,6 +383,7 @@ new IntersectionObserver(([e]) => $('#bar').classList.toggle('scrolled', !e.isIn
 let onSave, photos;
 function openForm(title, body, save, deleteAct, id) {
   onSave = save;
+  delete $('#form').dataset.dated;
   $('#form').innerHTML = `<div class="sheet-bar">
       <button type="button" class="glass" data-act="close">Cancel</button>
       <h2 id="sheet-title">${title}</h2>
@@ -229,6 +395,7 @@ function openForm(title, body, save, deleteAct, id) {
 const field = (label, name, value = '', attrs = '') =>
   `<label class="line"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}></label>`;
 const NUM = 'type="number" inputmode="decimal" min="0" step="any" placeholder="0"';
+const phoneField = phone => `${field('Phone', 'phone', phone, 'type="tel" placeholder="Optional"')}<div class="line pills" id="reach">${contact(phone)}</div>`;
 const expenseRow = (e = {}) => `<div class="line expense">
   <input name="what" aria-label="Expense" placeholder="Gas, lashes" value="${esc(e.what)}">
   <input name="amount" aria-label="Amount" value="${esc(e.amount)}" ${NUM}></div>`;
@@ -240,6 +407,7 @@ function jobForm(j) {
     <div class="group">
       ${options ? `<label class="line"><span>Client</span><select name="clientId"><option value="">New Client</option>${options}</select></label>` : ''}
       <label class="line" id="new-client" ${j ? 'hidden' : ''}><span>Client Name</span><input name="newClient" placeholder="Required"></label>
+      ${phoneField(client(j?.clientId)?.phone)}
     </div>
     <div class="group">${field('Date', 'date', j?.date ?? today(), 'type="date" required')}${field('Time', 'time', j?.time ?? '', 'type="time" required')}
       ${field('Service', 'service', j?.service, 'placeholder="Bridal makeup"')}${field('Address', 'address', j?.address, 'placeholder="Optional"')}</div>
@@ -259,7 +427,10 @@ function jobForm(j) {
     const expenses = f.getAll('what').map((what, i) => ({ what: what.trim(), amount: Number(amounts[i]) }))
       .filter(e => e.what || e.amount);
     return write(store => {
-      if (!picked) store('clients').put({ id: clientId, name, photos: [] });
+      // The number belongs to the client, so every job of theirs shows the same one.
+      const phone = f.get('phone').trim(), old = client(picked);
+      if (!picked) store('clients').put({ id: clientId, name, phone, photos: [] });
+      else if (phone !== (old.phone ?? '')) store('clients').put({ ...old, phone });
       store('jobs').put({
         id: j?.id ?? crypto.randomUUID(), clientId, date: f.get('date'), time: f.get('time'),
         service: f.get('service').trim(), address: f.get('address').trim(), price, deposit, paid: f.has('paid'), expenses,
@@ -272,13 +443,15 @@ function clientForm(c) {
   photos = [...(c?.photos ?? [])];
   openForm(c ? 'Edit Client' : 'New Client', `
     <div class="group">${field('Name', 'name', c?.name, 'required placeholder="Required"')}
-      ${field('Phone', 'phone', c?.phone, 'type="tel" placeholder="Optional"')}</div>
+      ${phoneField(c?.phone)}</div>
     <div class="group">${field('Skin', 'skin', c?.skin, 'placeholder="Tone and type"')}
       ${field('Allergies', 'allergies', c?.allergies, 'placeholder="None"')}
       <label class="line stack"><span>Past Looks and Notes</span><textarea name="looks" rows="3">${esc(c?.looks)}</textarea></label></div>
     <h2>Notes and Reminders</h2>
     <div class="group">${S.notes.filter(n => c && n.clientId === c.id).map(n => `<div class="line"><span class="grow"><span>${esc(n.text)}</span>${n.at ? `<span class="sub">${esc(when(n.at))}</span>` : ''}</span></div>`).join('')}
-      <label class="line stack"><span>Add a Note</span><input name="newNote" class="left" maxlength="1000" placeholder="Remind me Friday to send the invoice"></label></div>
+      <label class="line stack"><span>Add a Note</span><input name="newNote" class="left" maxlength="1000" placeholder="Remind me Friday to send the invoice"></label>
+      ${field('Date', 'noteDate', '', 'type="date"')}${field('Time', 'noteTime', '', 'type="time"')}</div>
+    <p class="note">Add a date to get a reminder. It fills in by itself when the note mentions a day or time.</p>
     <h2>Photos</h2>
     <div class="group"><label class="line tint file"><span>Add Photos</span><input type="file" id="photo-files" accept="image/*" multiple></label></div>
     <div class="photos" id="photos"></div>`,
@@ -286,7 +459,11 @@ function clientForm(c) {
     const name = f.get('name').trim();
     if (!name) return void say('Type a name.');
     const id = c?.id ?? crypto.randomUUID();
-    const note = f.get('newNote').trim() && { ...readNote(f.get('newNote')), clientId: id };
+    const raw = f.get('newNote').trim(), date = f.get('noteDate'), time = f.get('noteTime');
+    if (!raw && (date || time)) return void say('Write the note for this date.');
+    if (time && !date) return void say('Pick a date too.');
+    const note = raw && { ...readNote(raw), clientId: id, at: date ? `${date}T${time || '09:00'}` : '' };
+    if (note && !date) note.text = raw; // he removed the date, so keep the words it was read from
     const saved = await write(store => {
       if (note) store('notes').put(note);
       store('clients').put({
@@ -340,7 +517,7 @@ function hint() {
   $('#note-send').disabled = !text;
   if (text) $('#toast').hidden = true;
   const n = text && parsed(text);
-  h.textContent = !n ? '' : [
+  h.textContent = !n ? '' : isAsk(text, S.clients) ? 'Ask Glam Book' : [
     n.at ? `Reminder: ${when(n.at)}` : n.asked ? 'Add a time, like “tomorrow 3pm”' : '',
     n.at && n.repeats ? 'once only' : '',
     client(n.clientId)?.name ?? '',
@@ -348,20 +525,27 @@ function hint() {
   h.hidden = !h.textContent;
 }
 
-function noteForm(n) {
+// `heard`: the words just typed, when this checks a new reminder before it is saved.
+function noteForm(n, heard) {
   const options = [...S.clients].sort(byName).map(c => `<option value="${esc(c.id)}" ${c.id === n.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  openForm(n.at ? 'Edit Reminder' : 'Edit Note', `
-    <div class="group"><label class="line stack"><span>Note</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
+  openForm(heard ? 'Review Reminder' : n.at ? 'Edit Reminder' : 'Edit Note', `
+    ${heard ? `<p class="heard">${esc(heard)}</p>` : ''}
+    <div class="group"><label class="line stack"><span>${heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
     <div class="group"><label class="line"><span>Client</span><select name="noteClient"><option value="">None</option>${options}</select></label>
       ${field('Date', 'date', n.at.slice(0, 10), 'type="date"')}${field('Time', 'time', n.at.slice(11), 'type="time"')}</div>
-    ${n.at ? `<div class="group"><button type="button" class="line tint" data-act="calendar" data-id="${esc(n.id)}">Add to Calendar</button></div>
+    ${heard ? `<p class="note">${!n.at ? 'Pick a date to get a reminder.' : parsed(heard).repeats ? 'This reminds you once. It cannot repeat.' : ''}</p>`
+      : n.at ? `<div class="group"><button type="button" class="line tint" data-act="calendar" data-id="${esc(n.id)}">Add to Calendar</button></div>
       <p class="note">Calendar alerts you even when this app is closed.</p>` : ''}`,
-  f => {
+  async f => {
     const text = f.get('text').trim(), date = f.get('date'), time = f.get('time');
     if (!text) return void say('Write something first.');
     if (time && !date) return void say('Pick a date too.');
-    return write(s => s('notes').put({ ...n, text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' }));
-  }, 'note-delete', n.id);
+    const note = { ...n, text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
+    return await write(s => s('notes').put(note)) && (() => heard && noteAdded(note));
+  }, 'note-delete', !heard && n.id);
+  if (!heard) return;
+  stream($('.heard'));
+  rise($('#form').querySelectorAll('.group, .note'), 350);
 }
 
 const toCalendar = n => shareFile(new File([calendarFile(n, client(n.clientId)?.name)], 'reminder.ics', { type: 'text/calendar' }));
@@ -369,6 +553,7 @@ const toCalendar = n => shareFile(new File([calendarFile(n, client(n.clientId)?.
 // While the app is open, mention each reminder once as it comes due. No sound, no pop-up.
 const told = new Set();
 function checkDue(quiet) {
+  if (touring) return;
   const fresh = S.notes.filter(n => isDue(n) && !told.has(n.id + n.at));
   fresh.forEach(n => told.add(n.id + n.at));
   syncPush();
@@ -386,7 +571,7 @@ const sendTimes = async (endpoint, times) => {
 };
 // Runs after every change and every 15 seconds, so a change made offline goes out later.
 async function syncPush() {
-  if (!PUSH_URL || !pushOn() || pushBusy) return;
+  if (!PUSH_URL || !pushOn() || pushBusy || touring) return;
   const times = [...new Set(alerts(S).map(a => a.at))].filter(t => t > Date.now()).sort((a, b) => a - b).slice(0, 500);
   if (pushSent === String(times)) return;
   pushBusy = true;
@@ -520,6 +705,98 @@ function pickCafe(i) {
   $(`#cafe-${i}`).scrollIntoView({ block: 'nearest' });
 }
 
+// --- first-time tour: the real pages with example data, one part at a time. Nothing here is ever saved ---
+const EXAMPLE_NOTE = 'Remind me to call Ana tomorrow at 3pm';
+const TOUR = [
+  ['jobs', '.today', 'Your day at a glance', 'See what is done, overdue, due today and coming up.'],
+  ['jobs', '#tools .add', 'Add a booking', 'Tap + for a new job: client, date, address, price, deposit and expenses.'],
+  ['jobs', '.group:has(.pills)', 'Each job', 'Allergies show in red. Directions opens Apple Maps, and Mark Paid clears the balance.'],
+  ['jobs', '#composer', 'Notes and reminders', 'Write it like you say it. The app finds the day, the time and the client.'],
+  ['jobs', '#coffee', 'Coffee nearby', 'Tap the cup for a map of coffee shops near you, and to count your cups today.'],
+  ['clients', '#view .group', 'Clients', 'Keep skin type, allergies, past looks and photos. Tap a client to open them.'],
+  ['money', '#view .group + .group', 'Money', 'See what you collected, spent and earned each month, and who still owes you.'],
+  ['kit', '#view .group:has([data-kit])', 'Kit', 'Tick what you pack. The list unchecks itself when the day’s last job starts.'],
+  ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
+  ['settings', '#view .group:has([data-act=backup])', 'Backup', 'Everything stays on this phone only, so save a backup often.'],
+];
+function exampleData() {
+  const on = days => { const d = new Date(); d.setDate(d.getDate() + days); return today(d); };
+  const job = (id, clientId, date, time, service, price, deposit, expenses) => ({ id, clientId, date, time, service, address: '12 Rose Street', price, deposit, paid: false, expenses });
+  return {
+    clients: [{ id: 'a', name: 'Ana Reyes', skin: 'Medium, oily', allergies: 'Latex', photos: [] }, { id: 'b', name: 'Bea Cruz', skin: 'Fair, dry', photos: [] }],
+    jobs: [job('1', 'a', on(0), '14:00', 'Bridal makeup', 8000, 3000, [{ what: 'Gas', amount: 350 }]), job('2', 'b', on(1), '10:00', 'Graduation look', 3500, 1000, [])],
+    notes: [{ id: 'n', text: 'Confirm the time with Bea', at: `${on(1)}T08:00`, clientId: 'b', created: 1 }],
+    kit: ['Brushes', 'Foundation', 'Lashes', 'Setting spray'].map((name, i) => ({ id: name, name, done: i < 2, doneAt: Date.now() })),
+    meta: [...S.meta.filter(m => m.id === 'profile'), { id: 'finished', date: today(), count: 1 }],
+  };
+}
+let tourStep, tourTimer, draft;
+const tourTarget = () => $(TOUR[tourStep][1]);
+function placeTour() {
+  const card = $('#tour-card'), safe = getComputedStyle($('#tour')), gap = 18, target = tourTarget();
+  const first = parseFloat(safe.paddingTop), last = innerHeight - parseFloat(safe.paddingBottom) - card.offsetHeight;
+  scrollTo(0, 0);
+  // No room for the card under it: move the part up to the top bar.
+  if ($('#view').contains(target) && target.getBoundingClientRect().bottom + gap > last) target.scrollIntoView();
+  const r = target.getBoundingClientRect(), below = r.bottom + gap;
+  Object.assign($('#tour-hole').style, { left: `${r.left - 6}px`, top: `${r.top - 6}px`, width: `${r.width + 12}px`, height: `${r.height + 12}px` });
+  card.style.top = `${Math.max(first, Math.min(below <= last ? below : r.top - gap - card.offsetHeight, last))}px`;
+}
+function showTour(step) {
+  clearInterval(tourTimer);
+  tourStep = step;
+  const [page, , title, text] = TOUR[step], changed = tab !== page, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  tab = page;
+  $('#note-text').value = '';
+  hint();
+  render();
+  $('#tour-count').textContent = `${step + 1} of ${TOUR.length}, with example data`;
+  $('#tour-title').textContent = title;
+  $('#tour-text').textContent = text;
+  $('#tour-back').hidden = !step;
+  $('#tour-skip').hidden = step === TOUR.length - 1;
+  $('#tour-next').textContent = step === TOUR.length - 1 ? 'Done' : 'Next';
+  placeTour(); // before the page moves, or it would measure a part on its way in
+  $('#tour-title').focus({ preventScroll: true });
+  if (!still) $('#tour-card').animate({ opacity: [0, 1], transform: ['translateY(10px)', 'none'] }, { duration: 300, easing: 'cubic-bezier(.2, .8, .3, 1)' });
+  if (changed) arrive($(`nav [data-tab=${page}]`), true);
+  if (tourTarget().id !== 'composer') return;
+  let typed = still ? EXAMPLE_NOTE.length - 1 : 0;
+  tourTimer = setInterval(() => {
+    $('#note-text').value = EXAMPLE_NOTE.slice(0, ++typed);
+    hint();
+    placeTour();
+    if (typed >= EXAMPLE_NOTE.length) clearInterval(tourTimer);
+  }, 45);
+}
+function startTour() {
+  if (touring) return;
+  touring = true;
+  draft = $('#note-text').value;
+  $('#toast').hidden = true;
+  kitEditing = false;
+  month = today().slice(0, 7);
+  S = exampleData();
+  $('#tour').showModal();
+  showTour(0);
+}
+$('#tour-next').onclick = () => (tourStep < TOUR.length - 1 ? showTour(tourStep + 1) : $('#tour').close());
+$('#tour-back').onclick = () => showTour(tourStep - 1);
+$('#tour-skip').onclick = () => $('#tour').close();
+$('#tour').addEventListener('close', async () => {
+  clearInterval(tourTimer);
+  localStorage.setItem('glam-welcome', 'done');
+  touring = false;
+  await load();
+  $('#note-text').value = draft;
+  hint();
+  tab = 'jobs';
+  render();
+  scrollTo(0, 0);
+  say('Tour is in Settings if you need it again');
+});
+addEventListener('resize', () => { if (touring) placeTour(); });
+
 // --- actions ---
 // Deletes straight away and offers Undo, instead of asking first.
 const remove = async (store, id, text = 'Deleted') => {
@@ -539,7 +816,173 @@ async function shareFile(file) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
+// --- assistant: assistant.js works out the answer, this shows it and saves after a Yes ---
+let talk, asking = false, chatLog = [], seen = new Map();
+const chatOn = () => PUSH_URL && localStorage.getItem('glam-chat') === 'on';
+const CHAT_NOTE = 'What you type here goes to Cloudflare’s AI when this app can’t answer it alone. Cloudflare says it does not keep it or train AI with it. Saved client names, phone numbers, addresses and allergies are swapped for labels first. A name you have not saved as a client is sent as typed.';
+// Only words he typed in this chat are sent, never the lists in the app.
+async function chat(text, offline, ctx) {
+  const wait = document.createElement('p');
+  wait.className = 'thinking';
+  wait.textContent = 'Thinking…';
+  $('#ask-log').append(wait);
+  $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight);
+  const mine = seen, log = [...chatLog, { role: 'user', content: mask(text, S, mine).slice(0, 2000) }].slice(-7);
+  if (log[0].role !== 'user') log.shift();
+  try {
+    const send = () => fetch(`${PUSH_URL}/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: log }), signal: AbortSignal.timeout(25000) });
+    const r = await send().catch(e => { if (e.name === 'TimeoutError') throw e; return send(); }); // a dropped connection gets one more try
+    if (r.status === 429) return { ...offline, text: 'Too many messages at once. Wait a minute, then try again.' };
+    if (r.status === 503) return { ...offline, text: 'The online chat has stopped for now. It may have reached its free limit for today.' };
+    if (!r.ok) throw new Error(`Chat answered ${r.status}`);
+    const { text: said, command } = await r.json();
+    if (command) { // the AI only rewords the request; the app answers it here and still asks before saving
+      const words = unmask(command, mine), own = reply(words, ctx);
+      return own.chat || own.run || hasLabel(words) ? offline : own;
+    }
+    if (mine === seen) chatLog = [...log, { role: 'assistant', content: said.slice(0, 2000) }];
+    return { text: unmask(said, mine), long: true };
+  } catch {
+    return { ...offline, text: navigator.onLine ? 'I couldn’t reach the online chat. Try again.' : 'You are offline, so I can only answer about this app.' };
+  } finally {
+    wait.remove();
+  }
+}
+const askRow = (store, id, title, sub) => `<button class="line" data-act="ask-row" data-id="${store} ${esc(id)}"><span class="grow"><span class="name">${esc(title)}</span><span class="sub">${esc(sub)}</span></span>${icon('chevron')}</button>`;
+function answered(r) {
+  talk = r.talk;
+  const rows = [
+    ...(r.jobs ?? []).map(id => S.jobs.find(j => j.id === id)).map(j => askRow('jobs', j.id, client(j.clientId).name,
+      [when(`${j.date}T${j.time}`), j.service, balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'].filter(Boolean).join(', '))),
+    ...(r.notes ?? []).map(id => S.notes.find(n => n.id === id)).map(n => askRow('notes', n.id, n.text, when(n.at))),
+    ...(r.client ? [askRow('clients', r.client, client(r.client).name, 'Open client')] : []),
+    ...(r.card ?? []).map(([k, v]) => `<div class="line"><span>${k}</span><span class="trail">${esc(v)}</span></div>`),
+  ];
+  const chip = (text, label = text, main = '') => `<button class="chip ${main}" data-act="ask-say" data-id="${esc(text)}">${esc(label)}</button>`;
+  const chips = [r.confirm && chip('Yes', r.yes ?? 'Yes', 'main'), r.confirm && !r.yes && chip('No'), ...(r.options ?? []).map(o => chip(o))].filter(Boolean);
+  const box = document.createElement('div');
+  box.className = r.long ? 'answer long' : 'answer';
+  box.innerHTML = `<p>${esc(r.text)}</p>${rows.length ? `<div class="group">${rows.join('')}</div>` : ''}${chips.length ? `<div class="chips">${chips.join('')}</div>` : ''}`;
+  $('#ask-log').append(box);
+  stream(box.firstChild);
+  rise([...box.children].slice(1), 200);
+  $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight);
+}
+async function ask(text) {
+  if (asking) return; // a double tap on Yes must not book twice
+  asking = true;
+  try {
+    const said = document.createElement('p');
+    said.className = 'said';
+    said.textContent = text;
+    $('#ask-log .chips')?.remove(); // only the newest answer can be tapped
+    $('#ask-log').append(said);
+    const now = new Date(), ctx = {
+      clients: S.clients, jobs: S.jobs, notes: S.notes, kit: S.kit.length, left: S.kit.filter(k => !packed(k, S.jobs)).map(k => k.name),
+      now, dayFirst, money, day, clock, when,
+    };
+    if (text === 'Turn On Online Chat') {
+      localStorage.setItem('glam-chat', 'on');
+      if (tab === 'settings') render();
+      return answered({ text: 'Online chat is on. You can turn it off in Settings. What would you like to talk about?' });
+    }
+    let r = reply(text, ctx, talk);
+    if (r.run) r = await runAsk(r.run);
+    else if (r.chat && chatOn()) r = await chat(text, r, ctx);
+    else if (r.chat && PUSH_URL && r.yes) r = { ...r, text: `I didn’t understand that. I can chat about anything if you turn on online chat. ${CHAT_NOTE}`, long: true, options: ['Turn On Online Chat', ...r.options.slice(0, 2)] };
+    answered(r);
+  } finally {
+    asking = false;
+  }
+}
+const askAgain = confirm => ({ text: 'That was not saved. Try again?', confirm, talk: { confirm } });
+async function runAsk(c) {
+  if (c.type === 'paid') {
+    const j = S.jobs.find(j => j.id === c.id);
+    if (!j) return { text: 'That job was deleted.' };
+    if (!await write(s => s('jobs').put({ ...j, paid: true }))) return askAgain(c);
+    say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
+    return { text: 'Done. Marked fully paid.', jobs: [j.id] };
+  }
+  if (c.type === 'note') {
+    const n = { id: crypto.randomUUID(), created: Date.now(), ...c.note };
+    if (!await write(s => s('notes').put(n))) return askAgain(c);
+    noteSaved(n);
+    return { text: n.at ? 'Done. Reminder set.' : 'Saved as a note.' };
+  }
+  const fresh = c.newClient && { id: crypto.randomUUID(), name: c.newClient, photos: [] };
+  if (!fresh && !client(c.job.clientId)) return { text: 'That client was deleted, so nothing was booked.' };
+  const j = { ...c.job, id: crypto.randomUUID(), clientId: fresh ? fresh.id : c.job.clientId };
+  if (!await write(s => { if (fresh) s('clients').put(fresh); s('jobs').put(j); })) return askAgain(c);
+  say('Job booked', 'Undo', () => write(s => { s('jobs').delete(j.id); if (fresh) s('clients').delete(fresh.id); }));
+  return { text: 'Done. It’s booked.', jobs: [j.id] };
+}
+function openAsk(text) {
+  talk = null;
+  chatLog = [];
+  seen = new Map();
+  $('#ask-log').replaceChildren();
+  $('#ask').showModal();
+  if (text) ask(text); else answered(hello());
+}
+new ResizeObserver(() => $('#ask-log').scrollTo(0, $('#ask-log').scrollHeight)).observe($('#ask-log')); // the keyboard opening must not hide the newest answer
+$('#ask').addEventListener('close', () => document.body.append($('#toast'))); // an Undo outlives the sheet
+$('#ask-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = $('#ask-text').value.trim();
+  if (!text || asking) return;
+  $('#ask-text').value = '';
+  ask(text);
+});
+
+// --- haptics: iPhone gives web apps one, the tick of a real finger flipping a switch. iOS 26.5 ended doing it from code,
+// so every button carries an invisible label that passes the tap on to a hidden switch, then presses the button. ---
+const hapticsOn = () => localStorage.getItem('glam-haptics') !== 'off';
+const canTick = 'switch' in HTMLInputElement.prototype;
+function addTicks() {
+  document.querySelectorAll('button:not(:has(> .tick-tap))').forEach(b => {
+    const label = document.createElement('label'), input = document.createElement('input');
+    label.className = 'tick-tap';
+    label.setAttribute('aria-hidden', 'true');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    input.addEventListener('click', e => e.stopPropagation());
+    // Tick first, press after: pressing can redraw the page and remove the switch before it ticks.
+    label.addEventListener('click', e => { e.stopPropagation(); setTimeout(() => b.click()); });
+    label.append(input);
+    b.append(label);
+  });
+  document.querySelectorAll('input[type=checkbox]:not([switch])').forEach(c => c.setAttribute('switch', ''));
+}
+const tickWatch = new MutationObserver(addTicks); // pages and sheets are redrawn all the time
+function setHaptics() {
+  if (!canTick) return;
+  tickWatch.disconnect();
+  if (hapticsOn()) {
+    addTicks();
+    return tickWatch.observe(document.body, { childList: true, subtree: true });
+  }
+  document.querySelectorAll('.tick-tap').forEach(e => e.remove());
+  document.querySelectorAll('input[switch]').forEach(c => c.removeAttribute('switch'));
+}
+setHaptics();
+
 const actions = {
+  home(view) {
+    localStorage.setItem('glam-home', view);
+    render();
+    if (view === 'widgets') rise($('.widgets').children); else scrollTo(0, 0);
+  },
+  go(page) {
+    month = today().slice(0, 7);
+    $(`nav [data-tab=${page}]`).click();
+  },
+  reminders() {
+    localStorage.setItem('glam-home', 'list');
+    $('nav [data-tab=jobs]').click();
+    if (!reminders().length) return $('#note-text').focus();
+    scrollTo(0, $('#reminders').offsetTop - $('#bar').offsetHeight - 8); // offsets, as the page is still sliding in
+  },
   job: id => jobForm(S.jobs.find(j => j.id === id)),
   client: id => clientForm(client(id)),
   close: () => $('#sheet').close(),
@@ -549,12 +992,26 @@ const actions = {
   },
   toast: () => { $('#toast').hidden = true; toastRun?.(); },
   note: id => noteForm(S.notes.find(n => n.id === id)),
-  'note-done': id => remove('notes', id, 'Done'),
+  // Counted for the Today card, since a finished reminder is deleted.
+  async 'note-done'(id) {
+    const note = S.notes.find(n => n.id === id), count = finished();
+    const save = (change, count) => write(s => { change(s('notes')); s('meta').put({ id: 'finished', date: today(), count }); });
+    if (await save(s => s.delete(id), count + 1)) say('Done', 'Undo', () => save(s => s.put(note), count));
+  },
   'note-delete': id => remove('notes', id, 'Note deleted'),
   'notes-all': () => { allNotes = !allNotes; render(); },
   calendar: id => toCalendar(S.notes.find(n => n.id === id)),
   look: look => { setTheme({ look }); render(); },
   color: color => { setTheme({ color }); render(); },
+  ask: () => openAsk(),
+  'ask-close': () => $('#ask').close(),
+  'ask-say': text => ask(text),
+  // A row in an old answer can outlive its record.
+  'ask-row'(key) {
+    const [store, id] = key.split(' '), record = S[store].find(r => r.id === id);
+    if (!record) return say('That was deleted.');
+    ({ jobs: jobForm, notes: noteForm, clients: clientForm })[store](record);
+  },
   cafe: openCafe,
   'cafe-close': () => $('#cafe').close(),
   'cafe-pick': i => pickCafe(Number(i)),
@@ -573,6 +1030,8 @@ const actions = {
   'kit-edit': () => { kitEditing = !kitEditing; render(); },
   'kit-delete': id => remove('kit', id, 'Item removed'),
   'kit-reset': () => write(s => S.kit.forEach(k => s('kit').put({ ...k, done: false }))),
+  tour: () => startTour(),
+  replay: () => { localStorage.setItem('glam-welcome', 'replay'); location.reload(); },
   restore: () => $('#restore-file').click(),
   backup: () => shareFile(new File([JSON.stringify({ app: 'glam-book', ...S })], `glam-book-${today()}.json`, { type: 'application/json' })),
 };
@@ -582,7 +1041,8 @@ document.addEventListener('click', e => {
   if (b?.dataset.tab) {
     // Undo stays: deleting never asks first, so it is the only way back.
     if ($('#toast-action').textContent !== 'Undo') $('#toast').hidden = true;
-    tab = b.dataset.tab; render(); scrollTo(0, 0);
+    const changed = tab !== b.dataset.tab;
+    tab = b.dataset.tab; render(); scrollTo(0, 0); arrive(b, changed);
   }
   else if (b?.dataset.act) actions[b.dataset.act](b.dataset.id);
 });
@@ -603,12 +1063,29 @@ $('#composer').addEventListener('submit', async e => {
   e.preventDefault();
   const text = $('#note-text').value.trim();
   if (!text) return;
+  if (isAsk(text, S.clients)) {
+    $('#note-text').value = '';
+    hint();
+    $('#note-text').blur();
+    return openAsk(text);
+  }
   const n = readNote(text);
-  if (!await write(s => s('notes').put(n))) return;
+  if (n.at || parsed(text).asked) {
+    $('#note-text').blur(); // closes the keyboard
+    return noteForm(n, text); // the bar keeps the words until he saves
+  }
+  if (await write(s => s('notes').put(n))) noteAdded(n);
+});
+function noteAdded(n) {
   $('#note-text').value = '';
   hint();
   noteSaved(n);
-});
+  const row = $(`[data-act=note][data-id="${n.id}"] > span`);
+  if (!row) return; // the Clients page does not list notes
+  const { top, bottom } = row.getBoundingClientRect();
+  if (top < $('#bar').getBoundingClientRect().bottom || bottom > $('#toast').getBoundingClientRect().top) row.scrollIntoView({ block: 'center' });
+  stream(row);
+}
 $('#note-text').addEventListener('input', hint);
 
 // Lift the note bar above the iPhone keyboard, which covers the bottom of the page.
@@ -617,18 +1094,40 @@ const liftBar = () => {
   const kb = view ? Math.max(0, innerHeight - view.height - view.offsetTop) : 0;
   document.body.classList.toggle('keyboard', kb > 100);
   document.body.style.setProperty('--kb', `${kb}px`);
+  document.body.style.setProperty('--vt', `${view?.offsetTop ?? 0}px`);
 };
 view?.addEventListener('resize', liftBar);
 view?.addEventListener('scroll', liftBar);
 
 document.addEventListener('input', e => { if (e.target.id === 'accent') setTheme({ color: 'custom', custom: e.target.value }); });
 
+// The client form's note fills in its Date and Time, until they are set by hand.
+document.addEventListener('input', ({ target: el }) => {
+  if (['noteDate', 'noteTime'].includes(el.name)) el.form.dataset.dated = 'hand';
+  if (el.name !== 'newNote' || el.form.dataset.dated) return;
+  [el.form.noteDate.value, el.form.noteTime.value] = (parsed(el.value).at || 'T').split('T');
+});
+
+document.addEventListener('input', e => { if (e.target.name === 'phone') $('#reach').innerHTML = contact(e.target.value); });
+
+document.addEventListener('keydown', e => { if (e.target.id === 'my-name' && e.key === 'Enter') e.target.blur(); });
+
 let photosLoading = false;
 document.addEventListener('change', async e => {
   const el = e.target;
-  if (el.name === 'clientId') $('#new-client').hidden = Boolean(el.value);
+  if (el.name === 'clientId') {
+    $('#new-client').hidden = Boolean(el.value);
+    el.form.phone.value = client(el.value)?.phone ?? ''; // never carry one client's number over to another
+    $('#reach').innerHTML = contact(el.form.phone.value);
+  }
   else if (el.id === 'accent') render();
+  else if (el.id === 'my-name') saveName(el.value = el.value.trim());
   else if (el.id === 'push') setPush(el.checked);
+  else if (el.id === 'chat') localStorage.setItem('glam-chat', el.checked ? 'on' : 'off');
+  else if (el.id === 'haptics') {
+    localStorage.setItem('glam-haptics', el.checked ? 'on' : 'off');
+    setHaptics();
+  }
   else if (el.id === 'month' && el.value) { month = el.value; render(); }
   else if (el.dataset.kit) write(s => s('kit').put({ ...S.kit.find(k => k.id === el.dataset.kit), done: el.checked, doneAt: Date.now() }));
   else if (el.id === 'photo-files') {
@@ -657,6 +1156,8 @@ setInterval(checkDue, 15000);
 await load();
 render();
 checkDue(true);
+requestAnimationFrame(() => setTimeout(playWelcome));
+if (localStorage.getItem('glam-welcome') === 'tour') startTour(); // the app was closed halfway
 $('#install').hidden = navigator.standalone !== false;
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');

@@ -4,8 +4,8 @@ const pad = n => String(n).padStart(2, '0');
 export const stamp = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const PERIODS = { morning: 9, afternoon: 14, evening: 18, night: 20 };
 const ASKED = /\b(remind|reminder|alarm|alert|wake|remember|don['’]?t forget)\b/i;
@@ -13,7 +13,7 @@ const TODO = /^\s*(call|text|message|email|buy|bring|send|pay|confirm|order|pack
 const PAST = /\b(yesterday|ago|last (night|week|month|year|\w+day))\b/i;
 const COMMAND = /^(?:please )?(?:remind me|reminder|set (?:an? )?(?:alarm|reminder|alert)|alarm|alert me|wake me(?: up)?|don['’]?t forget|remember)\b(?: (?:to|about|for|that))?[:,]?\s*/i;
 // First names that are also ordinary words only count when capitalised.
-const WORDS = new Set(['will', 'may', 'mark', 'rose', 'grace', 'hope', 'joy', 'art', 'bill', 'april', 'june']);
+export const WORDS = new Set(['will', 'may', 'mark', 'rose', 'grace', 'hope', 'joy', 'art', 'bill', 'april', 'june']);
 
 export function findClient(text, clients) {
   const has = name => new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`,
@@ -24,7 +24,7 @@ export function findClient(text, clients) {
   return first.length === 1 ? first[0] : null;
 }
 
-// Returns { text, at, clientId, repeats, asked }. `at` is '' for a plain note.
+// Returns { text, at, clientId, repeats, asked }. `at` is '' for a plain note. With an `at`, `dated` and `timed` tell which part was said, not assumed.
 export function parseNote(raw, { now = new Date(), clients = [], dayFirst = false } = {}) {
   const original = raw.replace(/\s+/g, ' ').trim();
   const asked = ASKED.test(original);
@@ -41,13 +41,13 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
     text = `${text.slice(0, m.index)} ${text.slice(m.index + m[0].length)}`;
     return m;
   };
-  const done = at => {
+  const done = (at, dated = true, timed = true) => {
     let t = text.replace(/\s+/g, ' ').replace(/ ([,.!?])/g, '$1').trim();
     t = t.replace(COMMAND, '').replace(/^(?:to|about|for|that)\s+/i, '');
     t = t.replace(/^[\s,.:;-]+|[\s,:;-]+$/g, '').replace(/(?:\s(?:at|on|by|for|around))+$/i, '');
     if (/^(?:(?:every|each) \w+|daily|weekly|monthly)$/i.test(t)) t = '';
     t ||= /\bwake\b/i.test(original) ? 'Wake up' : /\balarm\b/i.test(original) ? 'Alarm' : 'Reminder';
-    return { ...plain, text: t[0].toUpperCase() + t.slice(1), at: stamp(at) };
+    return { ...plain, text: t[0].toUpperCase() + t.slice(1), at: stamp(at), dated, timed };
   };
 
   const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -76,10 +76,10 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
   } else if (take(/\btoday\b/i)) { dayWord = 'today';
   } else if (take(/\bnext week\b/i)) { plus(7); dayWord = 'later';
   } else if ((m = take(/\b(?:on |by )?(\d{4})-(\d\d)-(\d\d)\b/i, x => isDate(+x[1], x[2] - 1, +x[3])))) { setDate(+m[1], m[2] - 1, +m[3]);
-  } else if ((m = take(new RegExp(`\\b(?:on |by )?${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? (\\d{4}))?\\b(?!:|\\s?[ap]\\.?m\\b)`, 'i'),
+  } else if ((m = take(new RegExp(`\\b(?:on |by )?${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?(?:,? (20[2-9]\\d))?\\b(?!:|\\s?[ap]\\.?m\\b)`, 'i'),
     x => isDate(+x[3] || 2028, MONTHS.indexOf(x[1].slice(0, 3).toLowerCase()), +x[2])))) {
     setDate(+m[3], MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), +m[2]);
-  } else if ((m = take(new RegExp(`\\b(?:on |by )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH}\\b(?: (\\d{4})\\b)?`, 'i'),
+  } else if ((m = take(new RegExp(`\\b(?:on |by )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH}\\b(?: (20[2-9]\\d)\\b)?`, 'i'),
     x => isDate(+x[3] || 2028, MONTHS.indexOf(x[2].slice(0, 3).toLowerCase()), +x[1])))) {
     setDate(+m[3], MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), +m[1]);
   } else if ((m = take(/(?:\b(on|by) )?\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/i,
@@ -126,7 +126,7 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
   }
   if (nextDay) plus(1);
   else if (!dayWord && at() <= now) plus(1);
-  return done(at());
+  return done(at(), Boolean(dayWord), clock || Boolean(period));
 }
 
 // One calendar event with an alert at its start time.

@@ -1,7 +1,7 @@
 // Bump the version on every release: phones keep the old files until this changes.
-const CACHE = 'glam-book-v10';
+const CACHE = 'glam-book-v11';
 importScripts(`alerts.js?${CACHE}`); // the version keeps an old copy from being reused
-const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'notes.js', 'theme.js', 'alerts.js', 'manifest.webmanifest', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'fonts/AlloVariable.woff2', 'fonts/Allo-Oblique.woff2', 'icon-180.png', 'icon-512.png'];
+const FILES = ['./', 'style.css', 'app.js', 'logic.js', 'notes.js', 'assistant.js', 'calendar.js', 'theme.js', 'alerts.js', 'manifest.webmanifest', 'leaflet/leaflet.js', 'leaflet/leaflet.css', 'fonts/AlloVariable.woff2', 'fonts/Allo-Oblique.woff2', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
