@@ -249,7 +249,7 @@ const screens = {
       return `${dayCard()}<div class="group">
         ${shortcut('job', 'calendar', 'New Booking')}
         ${shortcut('client', 'person', 'Add Client')}
-        ${shortcut('reminders', 'bell', 'Add Reminder')}</div>`;
+        ${shortcut('new-reminder', 'bell', 'Add Reminder')}</div>`;
     }
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
     const g = splitJobs(S.jobs, today());
@@ -578,12 +578,15 @@ function hint() {
 
 // `heard`: the words just typed, when this checks a new reminder before it is saved.
 function noteForm(n, heard) {
+  const newReminder = n.id == null;
+  const title = newReminder ? 'Add Reminder' : heard ? 'Review Reminder' : n.at ? 'Edit Reminder' : 'Edit Note';
+  const required = newReminder ? ' required' : '';
   const options = [...S.clients].sort(byName).map(c => `<option value="${esc(c.id)}" ${c.id === n.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-  openForm(heard ? 'Review Reminder' : n.at ? 'Edit Reminder' : 'Edit Note', `
+  openForm(title, `
     ${heard ? `<p class="heard">${esc(heard)}</p>` : ''}
-    <div class="group"><label class="line stack"><span>${heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
+    <div class="group"><label class="line stack"><span>${newReminder || heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
     <div class="group"><label class="line"><span>Client</span><select name="noteClient"><option value="">None</option>${options}</select></label>
-      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"')}${field('Time', 'time', n.at.slice(11), 'type="time"')}</div>
+      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"' + required)}${field('Time', 'time', n.at.slice(11), 'type="time"' + required)}</div>
     ${heard ? `<p class="note">${!n.at ? 'Pick a date to get a reminder.' : parsed(heard).repeats ? 'This reminds you once. It cannot repeat.' : ''}</p>`
       : n.at ? `<div class="group"><button type="button" class="line tint" data-act="calendar" data-id="${esc(n.id)}">Add to Calendar</button></div>
       <p class="note">Calendar alerts you even when this app is closed.</p>` : ''}`,
@@ -591,8 +594,10 @@ function noteForm(n, heard) {
     const text = f.get('text').trim(), date = f.get('date'), time = f.get('time');
     if (!text) return void say('Write something first.');
     if (time && !date) return void say('Pick a date too.');
-    const note = { ...n, text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
-    return await write(s => s('notes').put(note)) && (() => heard && noteAdded(note));
+    const note = { ...n, id: n.id ?? crypto.randomUUID(), text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
+    if (!await write(s => s('notes').put(note))) return false;
+    if (newReminder) return () => noteSaved(note);
+    return heard ? () => noteAdded(note) : true;
   }, 'note-delete', !heard && n.id);
   if (!heard) return;
   stream($('.heard'));
@@ -1089,6 +1094,7 @@ const actions = {
     if (await write(s => s('jobs').put({ ...j, paid: true }))) say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
   },
   toast: () => { $('#toast').hidden = true; toastRun?.(); },
+  'new-reminder': () => noteForm({ text: '', at: '', created: Date.now() }),
   note: id => noteForm(S.notes.find(n => n.id === id)),
   // Counted for the Today card, since a finished reminder is deleted.
   async 'note-done'(id) {
