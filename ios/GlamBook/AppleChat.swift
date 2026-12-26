@@ -53,7 +53,7 @@ final class AppleChat: NSObject, WKScriptMessageHandlerWithReply {
                     replyHandler(["text": answer.content], nil)
                 } catch {
                     if self.session === chat { self.session = nil }
-                    replyHandler(["error": Self.failureMessage(error)], nil)
+                    replyHandler(Self.failureResponse(error), nil)
                 }
             }
         default:
@@ -61,18 +61,18 @@ final class AppleChat: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    private static func failureMessage(_ error: Error) -> String {
+    private static func failureResponse(_ error: Error) -> [String: String] {
         switch error {
         case LanguageModelSession.GenerationError.exceededContextWindowSize:
-            "The chat reached its limit. Ask again to start a new conversation."
+            ["error": "The chat reached its limit. Ask again to start a new conversation."]
         case LanguageModelSession.GenerationError.unsupportedLanguageOrLocale:
-            "Try a language supported by Apple Intelligence."
+            ["error": "Try a language supported by Apple Intelligence."]
         case LanguageModelSession.GenerationError.guardrailViolation, LanguageModelSession.GenerationError.refusal:
-            "Apple Intelligence couldn’t answer that question. Try rephrasing it."
+            ["error": "Apple Intelligence couldn’t answer that question. Try rephrasing it."]
         case LanguageModelSession.GenerationError.assetsUnavailable:
-            "The Apple Intelligence model isn’t ready on this device. Try again after it finishes downloading."
+            ["status": "preparing", "error": "Try again after the model finishes downloading."]
         default:
-            "Apple Intelligence is unavailable right now. You can still ask about your bookings."
+            ["status": "unavailable", "error": "Apple Intelligence couldn’t answer right now. You can still ask about your bookings."]
         }
     }
 }

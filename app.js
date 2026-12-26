@@ -952,6 +952,7 @@ async function chat(text, offline, ctx, onDevice = false) {
   try {
     if (onDevice) {
       const answer = await appleChat.postMessage({ action: 'ask', text: content });
+      if (answer.status && seen === mine) $('#ask-provider').textContent = appleStatus[answer.status];
       if (answer.error) return { ...offline, text: answer.error };
       return { text: unmask(answer.text, mine), long: true };
     }
