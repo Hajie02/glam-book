@@ -163,7 +163,8 @@ const noteRow = n => {
 };
 const section = (title, rows) => (rows.length ? `<h2>${title}</h2><div class="group">${rows.join('')}</div>` : '');
 
-const empty = (title, text) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}</div>`;
+const empty = (title, text, action, label) => `<div class="empty">${icon(tab)}<strong>${title}</strong>${text}
+  <button data-act="${action}">${icon('plus')}${label}</button></div>`;
 
 // The iPhone's own apps take over from here. Messages picks iMessage or SMS by itself.
 // `round` gives two small icon buttons, for the end of a row.
@@ -211,7 +212,7 @@ function dayCard() {
   return `<section class="today" aria-label="Today at a glance">
     <div class="today-top"><div class="today-text"><p>${esc(greeting(myName(), new Date().getHours()))}</p>
         ${t.total ? `<strong>${t.done} of ${t.total}</strong>` : ''}<p>${t.total ? 'Tasks completed' : 'Nothing planned today'}</p></div>
-      ${t.total ? ring(percent, `${percent}%`) : ''}</div>
+      ${t.total ? ring(percent, `${percent}%`) : icon('branch')}</div>
     <div class="today-stats">${stat(t.overdue, 'Overdue')}${stat(t.dueToday, 'Due today')}${stat(t.upcoming, 'Upcoming')}</div></section>`;
 }
 
@@ -242,7 +243,14 @@ function widgets() {
 
 const screens = {
   jobs() {
-    if (!S.jobs.length && !S.notes.length) return dayCard() + empty('Nothing Yet', 'Tap + to add a booking, or write a note below.');
+    if (!S.jobs.length && !S.notes.length) {
+      const shortcut = (action, art, label) => `<button class="line" data-act="${action}">
+        <span class="art">${icon(art)}</span><span class="grow name">${label}</span>${icon('chevron')}</button>`;
+      return `${dayCard()}<div class="group">
+        ${shortcut('job', 'calendar', 'New Booking')}
+        ${shortcut('client', 'person', 'Add Client')}
+        ${shortcut('reminders', 'bell', 'Add Reminder')}</div>`;
+    }
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
     const g = splitJobs(S.jobs, today());
     const choice = (id, name) => `<button data-act="home" data-id="${id}" aria-pressed="${showWidgets() === (id === 'widgets')}">${name}</button>`;
@@ -256,7 +264,7 @@ const screens = {
       ${g.past.length ? `<h2>Past</h2>${g.past.map(jobGroup).join('')}` : ''}`;
   },
   clients() {
-    if (!S.clients.length) return empty('No Clients', 'Tap + to add a client.');
+    if (!S.clients.length) return empty('No Clients', 'Save skin type, allergies and past looks here.', 'client', 'Add Client');
     return `<div class="group">${[...S.clients].sort(byName).map(c => {
       const reach = contact(c.phone, c.name, true), open = `data-act="client" data-id="${esc(c.id)}"`;
       const about = `<span class="name">${esc(c.name)}</span>${c.skin ? `<span class="sub aside">${esc(c.skin)}</span>` : ''}${allergy(c)}`;
@@ -282,7 +290,7 @@ const screens = {
           ${next.service ? `<span class="sub aside">${esc(next.service)}</span>` : ''}
           <span class="sub">${esc(when(`${next.date}T${next.time}`))}</span>
           ${allergy(client(next.clientId))}</span>${icon('chevron')}</button></div>` : '';
-    if (!S.kit.length) return card + empty('Empty Kit', 'Tap + to add what you pack for a job.');
+    if (!S.kit.length) return card + empty('Empty Kit', 'Make a packing list for your next job.', 'kit-add', 'Add Item');
     return `${card}<h2>${S.kit.every(k => packed(k, S.jobs)) ? 'All Packed' : 'To Pack'}</h2><div class="group">${S.kit.map(k => `<div class="line">
         ${kitEditing ? `<button class="remove" data-act="kit-delete" data-id="${esc(k.id)}" aria-label="Remove ${esc(k.name)}">${icon('minus')}</button>` : ''}
         <label class="check"><input type="checkbox" data-kit="${esc(k.id)}" ${packed(k, S.jobs) ? 'checked' : ''}>${esc(k.name)}</label></div>`).join('')}</div>
@@ -341,6 +349,7 @@ function render() {
   if (!S.kit.length) kitEditing = false;
   $('#title').textContent = $('#bar-title').textContent = titles[tab];
   $('#date').hidden = tab !== 'jobs';
+  $('#install').hidden = touring || navigator.standalone !== false || !['jobs', 'clients', 'settings'].includes(tab);
   $('#date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
   $('#tools').innerHTML = tools[tab]();
   $('#view').innerHTML = screens[tab]();
@@ -1248,6 +1257,5 @@ render();
 checkDue(true);
 requestAnimationFrame(() => setTimeout(playWelcome));
 if (localStorage.getItem('glam-welcome') === 'tour') startTour(); // the app was closed halfway
-$('#install').hidden = navigator.standalone !== false;
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('sw.js');
