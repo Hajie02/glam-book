@@ -38,6 +38,7 @@ export function validBackup(b) {
       && amount(j.price) && amount(j.deposit) && j.deposit <= j.price
       && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount)))
     && list(b.kit, k => typeof k.name === 'string')
+    && list(b.notes ?? [], n => typeof n.text === 'string' && typeof n.clientId === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$/.test(n.at))
     && list(b.meta, m => m.id === 'coffee' && typeof m.date === 'string' && amount(m.count));
 }
 
@@ -60,3 +61,25 @@ export const nearestCafes = (elements, here) => elements
     lat: at.lat, lon: at.lon, meters: metres(here, at),
   }))
   .sort((a, b) => a.meters - b.meters);
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const luminance = c => c.map(v => v / 255).map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+export const contrast = (a, b) => {
+  const [hi, lo] = [luminance(rgb(a)), luminance(rgb(b))].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+// Darkens a colour for light mode and lightens it for dark mode until text in it is readable (4.5 to 1).
+export function tones(hex) {
+  const shift = (target, on) => {
+    for (let mix = 0; ; mix += 0.02) {
+      const c = '#' + rgb(hex).map(v => Math.round(v + (target - v) * Math.min(mix, 1)).toString(16).padStart(2, '0')).join('');
+      if (mix >= 1 || contrast(c, on) >= 4.5) return c;
+    }
+  };
+  const label = c => (contrast(c, '#ffffff') >= contrast(c, '#000000') ? '#ffffff' : '#000000');
+  // The hardest surfaces the tint sits on: a grey button in each mode.
+  const light = shift(0, '#e4e4e8'), dark = shift(255, '#444447');
+  return { light, 'light-on': label(light), dark, 'dark-on': label(dark) };
+}
