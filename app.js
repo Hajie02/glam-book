@@ -369,7 +369,8 @@ function arrive(button, changed) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   button.querySelector('svg').animate({ transform: tab === 'settings' ? ['none', 'rotate(120deg)'] : ['none', 'translateY(-5px) scale(1.14)', 'translateY(1px) scale(.97)', 'none'] },
     { duration: 450, easing: 'cubic-bezier(.3, .7, .3, 1)' });
-  if (changed) rise([$('#title'), $('#date'), ...$('#view').querySelectorAll(':scope > :not(.widgets), .widgets > *')]);
+  // Safari can resize while the tour opens and measure a target mid-animation.
+  if (changed && !touring) rise([$('#title'), $('#date'), ...$('#view').querySelectorAll(':scope > :not(.widgets), .widgets > *')]);
 }
 function rise(parts, wait = 0) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -858,7 +859,7 @@ function showTour(step) {
   $('#tour-back').hidden = !step;
   $('#tour-skip').hidden = step === TOUR.length - 1;
   $('#tour-next').textContent = step === TOUR.length - 1 ? 'Done' : 'Next';
-  placeTour(); // before the page moves, or it would measure a part on its way in
+  placeTour();
   $('#tour-title').focus({ preventScroll: true });
   if (!still) $('#tour-card').animate({ opacity: [0, 1], transform: ['translateY(10px)', 'none'] }, { duration: 300, easing: 'cubic-bezier(.2, .8, .3, 1)' });
   if (changed) arrive($(`nav [data-tab=${page}]`), true);
