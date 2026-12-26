@@ -23,7 +23,7 @@ if (document.documentElement.classList.contains('welcome')) {
   // Called once the app has loaded: work or a font arriving midway would make it stutter.
   playWelcome = () => {
     // Someone who already has data is not new, so an update never greets them.
-    if (localStorage.getItem('glam-welcome') === 'replay' || !Object.values(S).some(rows => rows.length)) return document.fonts.load('850 3rem Allo').then(go, go);
+    if (!Object.values(S).some(rows => rows.length)) return document.fonts.load('850 3rem Allo').then(go, go);
     done();
     root.classList.remove('onboarding');
   };
@@ -52,8 +52,7 @@ if (document.documentElement.classList.contains('welcome')) {
     root.classList.remove('onboarding');
     startTour();
   };
-  // Clears a name saved earlier, so a replay ends like a new user's Skip.
-  $('#skip').onclick = async () => { o.inert = true; if (myName() && await saveName('')) render(); finish(''); };
+  $('#skip').onclick = () => finish('');
   o.addEventListener('submit', e => { e.preventDefault(); finish($('#your-name').value.trim()); });
   // A tap outside the name closes the keyboard.
   o.addEventListener('click', e => { if (!e.target.closest('button, label')) $('#your-name').blur(); });
@@ -137,6 +136,17 @@ async function saveName(name) {
   return false;
 }
 
+// --- backup: everything is on this phone only, so Home asks for a backup a week after the first job or note, then monthly ---
+const inDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return today(d); };
+const askBackup = days => localStorage.setItem('glam-backup-ask', inDays(days));
+function backupCard() {
+  if (touring) return '';
+  if (!localStorage.getItem('glam-backup-ask')) askBackup(7);
+  return today() < localStorage.getItem('glam-backup-ask') ? '' : `<div class="group" id="backup-card">
+    <div class="line"><span class="grow"><span class="name">Time for a backup</span><span class="sub">Your clients and jobs are only on this phone.</span></span></div>
+    <div class="line pills"><button data-act="backup">Save Backup</button><button data-act="backup-later">Later</button></div></div>`;
+}
+
 // --- screens ---
 let tab = 'jobs';
 let month = today().slice(0, 7);
@@ -153,7 +163,7 @@ const when = at => {
 };
 const isDue = n => n.at && n.at <= stamp(new Date());
 const reminders = () => S.notes.filter(n => n.at).sort((a, b) => a.at.localeCompare(b.at));
-let allNotes = false;
+let allNotes = false, allPast = false;
 const noteRow = n => {
   const c = client(n.clientId), who = c?.name;
   const sub = [n.at && (isDue(n) ? `Due ${when(n.at)}` : when(n.at)), REPEATS[n.repeat], who].filter(Boolean).join(', ');
@@ -253,16 +263,17 @@ const screens = {
         ${shortcut('new-reminder', 'bell', 'Add Reminder')}</div>`;
     }
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
-    const g = splitJobs(S.jobs, today());
+    const g = splitJobs(S.jobs, today()), older = g.past.filter((j, i) => i >= 5 && !balance(j)); // unpaid ones always show
     const choice = (id, name) => `<button data-act="home" data-id="${id}" aria-pressed="${showWidgets() === (id === 'widgets')}">${name}</button>`;
-    const top = `${dayCard()}<div class="segment" role="group" aria-label="Home view">${choice('list', 'List')}${choice('widgets', 'Widgets')}</div>`;
+    const top = `${dayCard()}${backupCard()}<div class="segment" role="group" aria-label="Home view">${choice('list', 'List')}${choice('widgets', 'Widgets')}</div>`;
     if (showWidgets()) return top + widgets();
     return `${top}${section('Reminders', reminders().map(noteRow)).replace('<h2>', '<h2 id="reminders">')}
       <h2>Jobs Today</h2>${g.today.map(jobGroup).join('') || '<div class="group"><p class="line sub aside">No jobs today. Coffee time.</p></div>'}
       ${g.upcoming.length ? `<h2>Upcoming</h2>${g.upcoming.map(jobGroup).join('')}` : ''}
       ${section('Notes', [...plain.slice(0, allNotes ? undefined : 3).map(noteRow),
         ...(plain.length > 3 ? [`<button class="line tint" data-act="notes-all">${allNotes ? 'Show Less' : `Show All ${plain.length}`}</button>`] : [])])}
-      ${g.past.length ? `<h2>Past</h2>${g.past.map(jobGroup).join('')}` : ''}`;
+      ${g.past.length ? `<h2>Past</h2>${g.past.filter(j => allPast || !older.includes(j)).map(jobGroup).join('')}` : ''}
+      ${older.length ? `<div class="group"><button class="line tint" data-act="past-all">${allPast ? 'Show Less' : `Show All ${g.past.length}`}</button></div>` : ''}`;
   },
   clients() {
     if (!S.clients.length) return empty('No Clients', 'Save skin type, allergies and past looks here.', 'client', 'Add Client');
@@ -325,14 +336,11 @@ const screens = {
       <p class="note">A light tap you can feel when you press a button. Needs iOS 18 or later, with System Haptics on in iPhone Settings.</p>
       <h2>Backup</h2>
       <div class="group"><button class="line tint" data-act="backup">Save Backup</button><button class="line tint" data-act="restore">Restore Backup</button></div>
-      <p class="note">Your clients, jobs and notes are stored only on this phone. Save a backup often. The file contains client details, so keep it private.</p>
+      <p class="note">${localStorage.getItem('glam-backup') ? `Last backup: ${day(localStorage.getItem('glam-backup'))}.` : 'No backup yet.'} Your clients, jobs and notes are stored only on this phone. Save a backup often. The file contains client details, so keep it private.</p>
       <h2>Help</h2>
       <div class="group"><button class="line tint" data-act="tour">Take the Tour</button>
         <a class="line" href="mailto:${CONTACT}"><span class="grow"><span class="name">Contact</span><span class="sub contact">${CONTACT}</span></span></a></div>
-      <p class="note">The tour shows what each part of the app does, with example data. Your own data is not changed.</p>
-      <h2>Testing</h2>
-      <div class="group"><button class="line tint" data-act="replay">Replay Onboarding</button></div>
-      <p class="note">Plays the welcome screens again. Skip clears your name. Clients, jobs and notes stay.</p>`;
+      <p class="note">The tour shows what each part of the app does, with example data. Your own data is not changed.</p>`;
   },
 };
 const AQUA = '#4fb3bf', CUSTOM = '#0a7d5a';
@@ -532,7 +540,7 @@ function clientForm(c) {
 
 function showPhotos() {
   $('#photos').innerHTML = photos.map((p, i) =>
-    `<div><img src="${esc(p)}" alt="Look ${i + 1}"><button type="button" class="remove" data-act="photo-delete" data-id="${i}" aria-label="Remove photo ${i + 1}">${icon('minus')}</button></div>`).join('');
+    `<div><button type="button" class="look" data-act="photo" data-id="${i}" aria-expanded="false" aria-label="Look ${i + 1}, full size"><img src="${esc(p)}" alt=""></button><button type="button" class="remove" data-act="photo-delete" data-id="${i}" aria-label="Remove photo ${i + 1}">${icon('minus')}</button></div>`).join('');
 }
 
 async function shrink(file) {
@@ -646,6 +654,7 @@ async function syncPush() {
     if (!sub) { // turned off in iPhone Settings
       localStorage.removeItem('glam-push');
       if (tab === 'settings') render();
+      say('Alerts have stopped. Turn them on again.', 'Settings', () => $('nav [data-tab=settings]').click());
       return;
     }
     await sendTimes(sub.endpoint, times);
@@ -831,12 +840,11 @@ const TOUR = [
   ['settings', '#view .group:has([data-act=backup])', 'Backup', 'Everything stays on this phone only, so save a backup often.'],
 ];
 function exampleData() {
-  const on = days => { const d = new Date(); d.setDate(d.getDate() + days); return today(d); };
   const job = (id, clientId, date, time, service, price, deposit, expenses) => ({ id, clientId, date, time, service, address: '12 Rose Street', price, deposit, paid: false, expenses });
   return {
     clients: [{ id: 'a', name: 'Ana Reyes', skin: 'Medium, oily', allergies: 'Latex', photos: [] }, { id: 'b', name: 'Bea Cruz', skin: 'Fair, dry', photos: [] }],
-    jobs: [job('1', 'a', on(0), '14:00', 'Bridal makeup', 8000, 3000, [{ what: 'Gas', amount: 350 }]), job('2', 'b', on(1), '10:00', 'Graduation look', 3500, 1000, [])],
-    notes: [{ id: 'n', text: 'Confirm the time with Bea', at: `${on(1)}T08:00`, clientId: 'b', created: 1 }],
+    jobs: [job('1', 'a', today(), '14:00', 'Bridal makeup', 8000, 3000, [{ what: 'Gas', amount: 350 }]), job('2', 'b', inDays(1), '10:00', 'Graduation look', 3500, 1000, [])],
+    notes: [{ id: 'n', text: 'Confirm the time with Bea', at: `${inDays(1)}T08:00`, clientId: 'b', created: 1 }],
     kit: ['Brushes', 'Foundation', 'Lashes', 'Setting spray'].map((name, i) => ({ id: name, name, done: i < 2, doneAt: Date.now() })),
     meta: [...S.meta.filter(m => m.id === 'profile'), { id: 'finished', date: today(), count: 1 }],
   };
@@ -916,16 +924,18 @@ const remove = async (store, id, text = 'Deleted') => {
   $('#sheet').close();
   say(text, 'Undo', () => write(s => s(store).put(record)));
 };
+// Returns true once the file was handed over, false when he closed the share sheet.
 async function shareFile(file) {
   if (navigator.canShare?.({ files: [file] })) {
-    try { return await navigator.share({ files: [file] }); }
-    catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(file);
   a.download = file.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
 }
 // --- assistant: assistant.js works out the answer, this shows it and saves after a Yes ---
 let talk, asking = false, chatLog = [], seen = new Map();
@@ -1113,6 +1123,7 @@ const actions = {
   },
   'note-delete': id => remove('notes', id, 'Note deleted'),
   'notes-all': () => { allNotes = !allNotes; render(); },
+  'past-all': () => { allPast = !allPast; render(); },
   calendar: id => toCalendar(S.notes.find(n => n.id === id)),
   drive: app => { localStorage.setItem('glam-drive', app); render(); },
   look: look => { setTheme({ look }); render(); },
@@ -1131,6 +1142,7 @@ const actions = {
   'cafe-pick': i => pickCafe(Number(i)),
   coffee: () => write(s => s('meta').put({ id: 'coffee', date: today(), count: coffees() + 1 })),
   'expense-add': () => $('#expenses').insertAdjacentHTML('beforeend', expenseRow()),
+  photo: i => { const b = $('#photos').children[i].firstChild; b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') === 'false'); },
   'photo-delete': i => { photos.splice(Number(i), 1); showPhotos(); },
   'job-delete': id => remove('jobs', id, 'Job deleted'),
   'client-delete': id => S.jobs.some(j => j.clientId === id)
@@ -1145,9 +1157,14 @@ const actions = {
   'kit-delete': id => remove('kit', id, 'Item removed'),
   'kit-reset': () => write(s => S.kit.forEach(k => s('kit').put({ ...k, done: false }))),
   tour: () => startTour(),
-  replay: () => { localStorage.setItem('glam-welcome', 'replay'); location.reload(); },
   restore: () => $('#restore-file').click(),
-  backup: () => shareFile(new File([JSON.stringify({ app: 'glam-book', ...S })], `glam-book-${today()}.json`, { type: 'application/json' })),
+  async backup() {
+    if (!await shareFile(new File([JSON.stringify({ app: 'glam-book', ...S })], `glam-book-${today()}.json`, { type: 'application/json' }))) return;
+    localStorage.setItem('glam-backup', today());
+    askBackup(30);
+    render();
+  },
+  'backup-later': () => { askBackup(7); render(); },
 };
 
 document.addEventListener('click', e => {

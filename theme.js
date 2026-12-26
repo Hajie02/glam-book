@@ -11,4 +11,4 @@ function applyTheme(t = readTheme()) {
 }
 applyTheme();
 // First launch: shows #welcome instead of the app, from the very first frame.
-if ([null, 'replay'].includes(localStorage.getItem('glam-welcome'))) document.documentElement.classList.add('welcome');
+if (localStorage.getItem('glam-welcome') === null) document.documentElement.classList.add('welcome');

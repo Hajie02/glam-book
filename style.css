@@ -312,6 +312,9 @@ input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; m
 .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .photos div { position: relative; }
 .photos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px; display: block; }
+.photos .look { display: block; width: 100%; padding: 0; }
+.photos div:has([aria-expanded=true]) { grid-column: 1 / -1; }
+.photos [aria-expanded=true] img { aspect-ratio: auto; }
 .photos .remove { position: absolute; top: 0; right: 0; margin: 0; }
 
 #my-name { text-align: left; }
