@@ -1028,7 +1028,7 @@ async function ask(text) {
     if (r.run) r = await runAsk(r.run);
     else if (r.chat) {
       if (chatOn()) r = await chat(text, r, ctx);
-      else if (appleChat && await refreshProvider()) r = await chat(text, r, ctx, true);
+      else if (appleChat && !r.client && await refreshProvider()) r = await chat(text, r, ctx, true);
       else if (PUSH_URL && r.yes) r = { ...r, text: `I didn’t understand that. I can chat about anything if you turn on online chat. ${CHAT_NOTE}`, long: true, options: ['Turn On Online Chat', ...r.options.slice(0, 2)] };
     }
     if (current === seen && $('#ask').open) answered(r);
