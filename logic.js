@@ -1,3 +1,5 @@
+import { REPEATS } from './notes.js';
+
 // Local date, not toISOString(): that is UTC and shows yesterday's jobs in the morning east of London.
 export const today = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -93,7 +95,8 @@ export function validBackup(b) {
       && amount(j.price) && amount(j.deposit) && j.deposit <= j.price
       && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount)))
     && list(b.kit, k => typeof k.name === 'string')
-    && list(b.notes ?? [], n => typeof n.text === 'string' && typeof n.clientId === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$/.test(n.at))
+    && list(b.notes ?? [], n => typeof n.text === 'string' && typeof n.clientId === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$/.test(n.at)
+      && (!n.repeat || Object.hasOwn(REPEATS, n.repeat)) && (n.day === undefined || Number.isInteger(n.day)))
     && list(b.meta, m => META.get(m.id)?.(m) ?? true);
 }
 

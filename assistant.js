@@ -1,7 +1,7 @@
 // Answers questions from the app's own data and prepares bookings, on the phone. Fixed rules, not AI.
 // It never saves anything: it returns a `confirm` and the app saves that after a Yes.
 import { today, balance, monthTotals, splitJobs } from './logic.js';
-import { parseNote, findClient, stamp, MONTH, MONTHS, WORDS as COMMON } from './notes.js';
+import { parseNote, findClient, stamp, REPEATS, MONTH, MONTHS, WORDS as COMMON } from './notes.js';
 
 const BOOK = /^\s*(?:please |can you |could you )?(?:book|schedule|(?:add|make|create|set up)(?: an?)?(?: new)? (?:job|booking|appointment)|new (?:job|booking|appointment))\b/i;
 const PAID = /\bmark\b.*\bpaid\b|\b(?:has |have |already |just |fully )?paid\b(?: me)?(?: in full| fully| already)?[.!]?\s*$/i;
@@ -150,10 +150,10 @@ function pay(client, ctx) {
   return { text: `${client.name} has ${open.length} unpaid jobs. Which one?`, options: options.map(o => o.label), talk: { want: 'paid', ask: 'job', options } };
 }
 
-function remind(n, repeats, ctx) {
+function remind(n, { repeats, more }, ctx) {
   const confirm = { type: 'note', note: n };
-  return { text: repeats ? 'Set this reminder? It reminds you once, it cannot repeat.' : 'Set this reminder?', confirm, talk: { confirm },
-    card: [['Task', n.text], ['When', ctx.when(n.at)], ['Client', ctx.clients.find(c => c.id === n.clientId)?.name]].filter(([, v]) => v) };
+  return { text: n.at && repeats && !n.repeat ? 'Set this reminder? It reminds you once. I can repeat it every day, weekday, week, 2 weeks, month or year.' : more ? 'Set this reminder? It repeats on the first day only. Add another one for each other day.' : 'Set this reminder?', confirm, talk: { confirm },
+    card: [['Task', n.text], ['When', ctx.when(n.at)], ['Repeat', REPEATS[n.repeat]], ['Client', ctx.clients.find(c => c.id === n.clientId)?.name]].filter(([, v]) => v) };
 }
 
 // The days a question is about: { from, to, name }, or null.
@@ -240,8 +240,8 @@ export function reply(raw, ctx, talk) {
       if (next.options || JSON.stringify(next.d) !== JSON.stringify(talk.draft)) return book(next.options ? { d: { ...next.d, name: '' }, options: next.options } : next, ctx);
     }
     if (talk.want === 'remind') {
-      const at = parseNote(`remind me ${raw.replace(/^\s*(\d{1,2})\s*$/, 'at $1')}`, ctx).at;
-      return at ? remind({ ...talk.note, at }, false, ctx) : { text: 'I need a day or a time, like “tomorrow 3pm”.', talk };
+      const r = parseNote(`remind me ${raw.replace(/^\s*(\d{1,2})\s*$/, 'at $1')}`, ctx);
+      return r.at ? remind({ ...talk.note, at: r.at, repeat: r.repeat, day: r.day }, r, ctx) : { text: 'I need a day or a time, like “tomorrow 3pm”.', talk };
     }
     if (talk.ask === 'job') {
       const day = daysIn(raw, ctx)?.from, j = ctx.jobs.find(j => j.id === (option?.id ?? talk.options.find(o => ctx.jobs.find(x => x.id === o.id)?.date === day)?.id));
@@ -263,7 +263,7 @@ export function reply(raw, ctx, talk) {
   const topic = topicOf(raw), who = findClient(raw, ctx.clients), n = parseNote(raw, ctx);
   if (n.asked) {
     const note = { text: n.text, at: n.at, clientId: n.clientId };
-    if (n.at) return remind(note, n.repeats, ctx);
+    if (n.at) return remind({ ...note, repeat: n.repeat, day: n.day }, n, ctx);
     if (!QUESTION.test(raw) && !/^\s*(?:my )?reminders?[\s.!]*$/i.test(raw)) {
       const task = raw.replace(/^\s*(?:please )?(?:remind me|don['’]?t forget|remember)(?: (?:to|about|that))?\s*/i, '').trim() || 'Reminder';
       return { text: 'When should I remind you?', talk: { want: 'remind', ask: 'when', note: { ...note, text: task[0].toUpperCase() + task.slice(1) } } };
@@ -278,7 +278,7 @@ export function reply(raw, ctx, talk) {
   if (who && /\bpaid\b.*\d/i.test(raw)) return { ...some(ctx.jobs.filter(j => j.clientId === who.id && balance(j)), 'I can only mark a job fully paid. For part of it, tap the job and change its deposit.') };
   if (CHANGE.test(raw) && who) return some(splitJobs(ctx.jobs, today(ctx.now)).upcoming.concat(ctx.jobs.filter(j => j.date === today(ctx.now))).filter(j => j.clientId === who.id), 'I can’t change or cancel a booking. Tap the job to do it yourself.');
   if (topic) return answer(topic, raw, ctx);
-  if (n.at && !QUESTION.test(raw)) return remind({ text: n.text, at: n.at, clientId: n.clientId }, n.repeats, ctx);
+  if (n.at && !QUESTION.test(raw)) return remind({ text: n.text, at: n.at, clientId: n.clientId, repeat: n.repeat, day: n.day }, n, ctx);
   if (who) return { chat: true, text: `${who.name}: what do you need?`, client: who.id, options: [`When is ${who.name}’s job?`, `Does ${who.name} owe me?`, `Is ${who.name} allergic to anything?`] };
   if (/^\s*(?:hi|hello|hey|help|thanks|thank you|what can you do)\b/i.test(raw)) return { ...hello(), chat: true };
   return unknown();

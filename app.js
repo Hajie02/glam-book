@@ -1,5 +1,5 @@
 import { today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
-import { parseNote, stamp, calendarFile } from './notes.js';
+import { parseNote, stamp, calendarFile, REPEATS } from './notes.js';
 import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
 import './calendar.js';
 
@@ -105,6 +105,7 @@ async function load() {
     r.onerror = () => reject(r.error);
   })));
   S = Object.fromEntries(STORES.map((s, i) => [s, all[i]]));
+  S.notes = S.notes.map(n => latestAt(n));
 }
 
 // All writes in one call succeed or fail together. Returns false when nothing was saved.
@@ -155,7 +156,7 @@ const reminders = () => S.notes.filter(n => n.at).sort((a, b) => a.at.localeComp
 let allNotes = false;
 const noteRow = n => {
   const c = client(n.clientId), who = c?.name;
-  const sub = [n.at && (isDue(n) ? `Due ${when(n.at)}` : when(n.at)), who].filter(Boolean).join(', ');
+  const sub = [n.at && (isDue(n) ? `Due ${when(n.at)}` : when(n.at)), REPEATS[n.repeat], who].filter(Boolean).join(', ');
   return `<div class="line">
     ${n.at ? `<button class="done" data-act="note-done" data-id="${esc(n.id)}" aria-label="Mark done: ${esc(n.text)}"></button>` : ''}
     <button class="grow" data-act="note" data-id="${esc(n.id)}"><span>${esc(n.text)}</span>
@@ -500,9 +501,9 @@ function clientForm(c) {
       ${field('Allergies', 'allergies', c?.allergies, 'placeholder="None"')}
       <label class="line stack"><span>Past Looks and Notes</span><textarea name="looks" rows="3">${esc(c?.looks)}</textarea></label></div>
     <h2>Notes and Reminders</h2>
-    <div class="group">${S.notes.filter(n => c && n.clientId === c.id).map(n => `<div class="line"><span class="grow"><span>${esc(n.text)}</span>${n.at ? `<span class="sub">${esc(when(n.at))}</span>` : ''}</span></div>`).join('')}
+    <div class="group">${S.notes.filter(n => c && n.clientId === c.id).map(n => `<div class="line"><span class="grow"><span>${esc(n.text)}</span>${n.at ? `<span class="sub">${esc([when(n.at), REPEATS[n.repeat]].filter(Boolean).join(', '))}</span>` : ''}</span></div>`).join('')}
       <label class="line stack"><span>Add a Note</span><input name="newNote" class="left" maxlength="1000" placeholder="Remind me Friday to send the invoice"></label>
-      ${field('Date', 'noteDate', '', 'type="date"')}${field('Time', 'noteTime', '', 'type="time"')}</div>
+      ${field('Date', 'noteDate', '', 'type="date"')}${field('Time', 'noteTime', '', 'type="time"')}${repeatField('noteRepeat')}</div>
     <p class="note">Add a date to get a reminder. It fills in by itself when the note mentions a day or time.</p>
     <h2>Photos</h2>
     <div class="group"><label class="line tint file"><span>Add Photos</span><input type="file" id="photo-files" accept="image/*" multiple></label></div>
@@ -511,10 +512,11 @@ function clientForm(c) {
     const name = f.get('name').trim();
     if (!name) return void say('Type a name.');
     const id = c?.id ?? crypto.randomUUID();
-    const raw = f.get('newNote').trim(), date = f.get('noteDate'), time = f.get('noteTime');
-    if (!raw && (date || time)) return void say('Write the note for this date.');
-    if (time && !date) return void say('Pick a date too.');
-    const note = raw && { ...readNote(raw), clientId: id, at: date ? `${date}T${time || '09:00'}` : '' };
+    const raw = f.get('newNote').trim(), date = f.get('noteDate'), time = f.get('noteTime'), repeat = f.get('noteRepeat');
+    if (!raw && (date || time || repeat)) return void say('Write the note for this date.');
+    if ((time || repeat) && !date) return void say('Pick a date too.');
+    const read = raw && readNote(raw);
+    const note = raw && { ...read, clientId: id, at: date ? `${date}T${time || '09:00'}` : '', repeat, day: monthDay(read, date) };
     if (note && !date) note.text = raw; // he removed the date, so keep the words it was read from
     const saved = await write(store => {
       if (note) store('notes').put(note);
@@ -554,12 +556,16 @@ async function shrink(file) {
 const dayFirst = new Intl.DateTimeFormat().formatToParts(new Date()).find(p => p.type === 'day' || p.type === 'month').type === 'day';
 const parsed = text => parseNote(text, { clients: S.clients, dayFirst });
 function readNote(text) {
-  const { text: body, at, clientId } = parsed(text);
-  return { id: crypto.randomUUID(), text: body, at, clientId, created: Date.now() };
+  const { text: body, at, clientId, repeat = '', day } = parsed(text);
+  return { id: crypto.randomUUID(), text: body, at, clientId, repeat, day, created: Date.now() };
 }
+// The 31st stays the 31st when a shorter month moved the date, until he picks another date.
+const monthDay = (n, date) => (/month|year/.test(n.repeat) && date === n.at.slice(0, 10) && n.day) || Number(date.slice(8));
+const repeatField = (name, value = '') => `<label class="line"><span>Repeat</span><select name="${name}">${Object.entries({ '': 'Never', ...REPEATS })
+  .map(([id, label]) => `<option value="${id}" ${id === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`;
 
 function noteSaved(n) {
-  if (n.at) say(`Set for ${when(n.at)}`, 'Add to Calendar', () => toCalendar(n));
+  if (n.at) say(`Set for ${when(n.at)}${n.repeat ? `, ${REPEATS[n.repeat].toLowerCase()}` : ''}`, 'Add to Calendar', () => toCalendar(n));
   else say(n.clientId ? `Note saved for ${client(n.clientId)?.name}` : 'Note saved');
 }
 
@@ -571,7 +577,7 @@ function hint() {
   const n = text && parsed(text);
   h.textContent = !n ? '' : isAsk(text, S.clients) ? 'Ask Glam Book' : [
     n.at ? `Reminder: ${when(n.at)}` : n.asked ? 'Add a time, like “tomorrow 3pm”' : '',
-    n.at && n.repeats ? 'once only' : '',
+    n.at ? REPEATS[n.repeat]?.toLowerCase() ?? (n.repeats ? 'once only' : '') : '',
     client(n.clientId)?.name ?? '',
   ].filter(Boolean).join(', ');
   h.hidden = !h.textContent;
@@ -587,15 +593,16 @@ function noteForm(n, heard) {
     ${heard ? `<p class="heard">${esc(heard)}</p>` : ''}
     <div class="group"><label class="line stack"><span>${newReminder || heard ? 'Task' : 'Note'}</span><textarea name="text" rows="3" required>${esc(n.text)}</textarea></label></div>
     <div class="group"><label class="line"><span>Client</span><select name="noteClient"><option value="">None</option>${options}</select></label>
-      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"' + required)}${field('Time', 'time', n.at.slice(11), 'type="time"' + required)}</div>
-    ${heard ? `<p class="note">${!n.at ? 'Pick a date to get a reminder.' : parsed(heard).repeats ? 'This reminds you once. It cannot repeat.' : ''}</p>`
+      ${field('Date', 'date', n.at.slice(0, 10), 'type="date"' + required)}${field('Time', 'time', n.at.slice(11), 'type="time"' + required)}${repeatField('repeat', n.repeat)}</div>
+    ${heard ? `<p class="note">${!n.at ? 'Pick a date to get a reminder.' : parsed(heard).more ? 'This repeats on one day only. Add another reminder for each other day.'
+      : parsed(heard).repeats && !n.repeat ? 'This reminds you once. To repeat it, pick how often under Repeat.' : ''}</p>`
       : n.at ? `<div class="group"><button type="button" class="line tint" data-act="calendar" data-id="${esc(n.id)}">Add to Calendar</button></div>
       <p class="note">Calendar alerts you even when this app is closed.</p>` : ''}`,
   async f => {
-    const text = f.get('text').trim(), date = f.get('date'), time = f.get('time');
+    const text = f.get('text').trim(), date = f.get('date'), time = f.get('time'), repeat = f.get('repeat');
     if (!text) return void say('Write something first.');
-    if (time && !date) return void say('Pick a date too.');
-    const note = { ...n, id: n.id ?? crypto.randomUUID(), text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '' };
+    if ((time || repeat) && !date) return void say('Pick a date too.');
+    const note = { ...n, id: n.id ?? crypto.randomUUID(), text, clientId: f.get('noteClient'), at: date ? `${date}T${time || '09:00'}` : '', repeat, day: monthDay(n, date) };
     if (!await write(s => s('notes').put(note))) return false;
     if (newReminder) return () => noteSaved(note);
     return heard ? () => noteAdded(note) : true;
@@ -611,6 +618,7 @@ const toCalendar = n => shareFile(new File([calendarFile(n, client(n.clientId)?.
 const told = new Set();
 function checkDue(quiet) {
   if (touring) return;
+  S.notes = S.notes.map(n => latestAt(n));
   const fresh = S.notes.filter(n => isDue(n) && !told.has(n.id + n.at));
   fresh.forEach(n => told.add(n.id + n.at));
   syncPush();
@@ -626,10 +634,11 @@ const sendTimes = async (endpoint, times) => {
   const r = await fetch(PUSH_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint, times }), signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`Sender answered ${r.status}`);
 };
+const dueTimes = () => [...new Set(alerts(S).map(a => a.at))].filter(t => t > Date.now()).sort((a, b) => a - b).slice(0, 500);
 // Runs after every change and every 15 seconds, so a change made offline goes out later.
 async function syncPush() {
   if (!PUSH_URL || !pushOn() || pushBusy || touring) return;
-  const times = [...new Set(alerts(S).map(a => a.at))].filter(t => t > Date.now()).sort((a, b) => a - b).slice(0, 500);
+  const times = dueTimes();
   if (pushSent === String(times)) return;
   pushBusy = true;
   try {
@@ -661,8 +670,7 @@ async function setPush(on) {
     // Ask first: iPhone only allows the question straight after a tap.
     if (await Notification.requestPermission() !== 'granted') return say('Notifications are off. Allow them in iPhone Settings, under Glam Book.');
     const sub = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: PUSH_KEY });
-    const times = alerts(S).map(a => a.at).filter(t => t > Date.now()).slice(0, 500);
-    await sendTimes(sub.endpoint, times);
+    await sendTimes(sub.endpoint, dueTimes());
     pushSent = '';
     localStorage.setItem('glam-push', 'on');
     say('Notifications are on');
@@ -957,7 +965,7 @@ function answered(r) {
   const rows = [
     ...(r.jobs ?? []).map(id => S.jobs.find(j => j.id === id)).map(j => askRow('jobs', j.id, client(j.clientId).name,
       [when(`${j.date}T${j.time}`), j.service, balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'].filter(Boolean).join(', '))),
-    ...(r.notes ?? []).map(id => S.notes.find(n => n.id === id)).map(n => askRow('notes', n.id, n.text, when(n.at))),
+    ...(r.notes ?? []).map(id => S.notes.find(n => n.id === id)).map(n => askRow('notes', n.id, n.text, [when(n.at), REPEATS[n.repeat]].filter(Boolean).join(', '))),
     ...(r.client ? [askRow('clients', r.client, client(r.client).name, 'Open client')] : []),
     ...(r.reach && dialable(client(r.client).phone) ? [`<div class="line pills">${contact(client(r.client).phone, client(r.client).name)}</div>`] : []),
     ...(r.card ?? []).map(([k, v]) => `<div class="line"><span>${k}</span><span class="trail">${esc(v)}</span></div>`),
@@ -1097,11 +1105,11 @@ const actions = {
   toast: () => { $('#toast').hidden = true; toastRun?.(); },
   'new-reminder': () => noteForm({ text: '', at: '', created: Date.now() }),
   note: id => noteForm(S.notes.find(n => n.id === id)),
-  // Counted for the Today card, since a finished reminder is deleted.
+  // Counted for the Today card, since a finished reminder is deleted, or moves to its next time.
   async 'note-done'(id) {
-    const note = S.notes.find(n => n.id === id), count = finished();
+    const note = S.notes.find(n => n.id === id), count = finished(), next = note.repeat && afterNow(note);
     const save = (change, count) => write(s => { change(s('notes')); s('meta').put({ id: 'finished', date: today(), count }); });
-    if (await save(s => s.delete(id), count + 1)) say('Done', 'Undo', () => save(s => s.put(note), count));
+    if (await save(s => (next ? s.put(next) : s.delete(id)), count + 1)) say(next ? `Done. Next: ${when(next.at)}` : 'Done', 'Undo', () => save(s => s.put(note), count));
   },
   'note-delete': id => remove('notes', id, 'Note deleted'),
   'notes-all': () => { allNotes = !allNotes; render(); },
@@ -1209,9 +1217,11 @@ document.addEventListener('input', e => { if (e.target.id === 'accent') setTheme
 
 // The client form's note fills in its Date and Time, until they are set by hand.
 document.addEventListener('input', ({ target: el }) => {
-  if (['noteDate', 'noteTime'].includes(el.name)) el.form.dataset.dated = 'hand';
+  if (['noteDate', 'noteTime', 'noteRepeat'].includes(el.name)) el.form.dataset.dated = 'hand';
   if (el.name !== 'newNote' || el.form.dataset.dated) return;
-  [el.form.noteDate.value, el.form.noteTime.value] = (parsed(el.value).at || 'T').split('T');
+  const { at, repeat = '' } = parsed(el.value);
+  [el.form.noteDate.value, el.form.noteTime.value] = (at || 'T').split('T');
+  el.form.noteRepeat.value = repeat;
 });
 
 document.addEventListener('input', e => { if (e.target.name === 'phone') $('#reach').innerHTML = contact(e.target.value); });

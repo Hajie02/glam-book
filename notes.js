@@ -10,6 +10,25 @@ const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 
 const PERIODS = { morning: 9, afternoon: 14, evening: 18, night: 20 };
 const ASKED = /\b(remind|reminder|alarm|alert|wake|remember|don['’]?t forget)\b/i;
 const TODO = /^\s*(call|text|message|email|buy|bring|send|pay|confirm|order|pack|pick|meet|follow|check|book|clean|get|prepare|ask|visit)\b/i;
+// What a reminder can repeat by, as the app stores it and as it reads.
+export const REPEATS = { day: 'Every Day', weekday: 'Every Weekday', week: 'Every Week', fortnight: 'Every 2 Weeks', month: 'Every Month', year: 'Every Year' };
+const EVERY = '\\b(?:every|each)', DAY = '(sun|mon|tue|wed|thu|fri|sat)(?:s|nes|r|rs|ur)?(?:days?)?\\b', NTH = '\\d{1,2}(?:st|nd|rd|th)';
+const ENDS = '\\b(?=\\s*(?:$|[,.:!?@\\d]|(?:at|on|in|by|from)\\b))'; // "clean brushes weekly at 9", not "send the weekly report"
+// [words, repeats by, what stays for the date reader]. The first match wins.
+const REPEATED = [
+  [`${EVERY} (?:other|second|2nd) ${DAY}`, 'fortnight', 'on $1'],
+  [`${EVERY} (?:other|second|2nd|2|two) weeks?\\b|${EVERY} fortnight\\b|\\b(?:fortnightly|bi-?weekly)${ENDS}`, 'fortnight', ''],
+  [`${EVERY} (?:weekdays?|mon(?:day)? (?:to|through|-) fri(?:day)?)\\b|\\bon weekdays\\b`, 'weekday', ''],
+  [`${EVERY} ${DAY}`, 'week', 'on $1'],
+  ['\\b(?:on )?(sun|mon|tue|wed|thu|fri|sat)(?:s|nes|rs|ur)?days\\b', 'week', 'on $1'],
+  [`${EVERY} (morning|afternoon|evening|night)\\b`, 'day', 'in the $1'],
+  [`${EVERY} day\\b|\\b(?:daily|everyday)${ENDS}`, 'day', ''],
+  [`${EVERY} week\\b|\\bweekly${ENDS}`, 'week', ''],
+  [`${EVERY} (?=${MONTH}\\.? \\d|\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH}\\b)`, 'year', ''],
+  [`${EVERY} year\\b|\\b(?:yearly|annually)${ENDS}`, 'year', ''],
+  [`${EVERY} (?=${NTH}\\b)|(?:\\bof )?${EVERY} month\\b|\\bmonthly${ENDS}`, 'month', ''],
+].map(([words, ...rest]) => [new RegExp(words, 'i'), ...rest]);
+const MORE_DAYS = new RegExp(`(${EVERY} ${DAY})(?:(?:,| and| &|, and) (?:every )?${DAY})+`, 'i');
 const PAST = /\b(yesterday|ago|last (night|week|month|year|\w+day))\b/i;
 const COMMAND = /^(?:please )?(?:remind me|reminder|set (?:an? )?(?:alarm|reminder|alert)|alarm|alert me|wake me(?: up)?|don['’]?t forget|remember)\b(?: (?:to|about|for|that))?[:,]?\s*/i;
 // First names that are also ordinary words only count when capitalised.
@@ -24,7 +43,7 @@ export function findClient(text, clients) {
   return first.length === 1 ? first[0] : null;
 }
 
-// Returns { text, at, clientId, repeats, asked }. `at` is '' for a plain note. With an `at`, `dated` and `timed` tell which part was said, not assumed.
+// Returns { text, at, clientId, repeats, asked, repeat, day, more }. `at` is '' for a plain note. `repeats`: it sounds repeating. `repeat`: the kind that was understood. `more`: he named several days, only the first is used. With an `at`, `dated` and `timed` tell which part was said, not assumed.
 export function parseNote(raw, { now = new Date(), clients = [], dayFirst = false } = {}) {
   const original = raw.replace(/\s+/g, ' ').trim();
   const asked = ASKED.test(original);
@@ -35,6 +54,10 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
   if (PAST.test(original)) return plain;
 
   let text = ` ${original} `;
+  const more = MORE_DAYS.test(text);
+  if (more) text = text.replace(MORE_DAYS, '$1');
+  const [said, repeat = '', left] = REPEATED.find(([re]) => re.test(text)) ?? [];
+  if (said) text = text.replace(said, ` ${left} `);
   const take = (re, ok = () => true) => {
     const m = text.match(re);
     if (!m || !ok(m)) return null;
@@ -47,11 +70,11 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
     t = t.replace(/^[\s,.:;-]+|[\s,:;-]+$/g, '').replace(/(?:\s(?:at|on|by|for|around))+$/i, '');
     if (/^(?:(?:every|each) \w+|daily|weekly|monthly)$/i.test(t)) t = '';
     t ||= /\bwake\b/i.test(original) ? 'Wake up' : /\balarm\b/i.test(original) ? 'Alarm' : 'Reminder';
-    return { ...plain, text: t[0].toUpperCase() + t.slice(1), at: stamp(at), dated, timed };
+    return { ...plain, text: t[0].toUpperCase() + t.slice(1), at: stamp(at), dated, timed, repeat, day: monthDay || at.getDate(), more };
   };
 
   const date = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  let dayWord = '';
+  let dayWord = '', monthDay = 0;
   const plus = n => date.setDate(date.getDate() + n);
   const isDate = (y, m, d) => { const t = new Date(y, m, d); return t.getMonth() === m && t.getDate() === d; };
   const setDate = (y, m, d) => {
@@ -61,9 +84,19 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
     dayWord = 'date';
   };
 
-  // "in 20 minutes", "in half an hour", "in 3 days"
-  let m = take(new RegExp(`\\bin (half an?|an?|\\d+(?:\\.\\d+)?|${NUMBERS.join('|')}) ?(minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\\b`, 'i'));
+  const toMonth = ahead => {
+    const last = new Date(now.getFullYear(), now.getMonth() + ahead + 1, 0);
+    date.setFullYear(last.getFullYear(), last.getMonth(), Math.min(monthDay, last.getDate()));
+  };
+
+  // "every month on the 5th", then "in 20 minutes", "in half an hour", "in 3 days"
+  let m = repeat === 'month' && take(new RegExp(`\\b(?:on )?(?:the )?(${NTH})(?: of the month)?\\b`, 'i'), x => parseInt(x[1]) >= 1 && parseInt(x[1]) <= 31);
   if (m) {
+    monthDay = parseInt(m[1]);
+    toMonth(0);
+    if (date.getDate() < now.getDate()) toMonth(1);
+    dayWord = 'date';
+  } else if ((m = take(new RegExp(`\\bin (half an?|an?|\\d+(?:\\.\\d+)?|${NUMBERS.join('|')}) ?(minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\\b`, 'i')))) {
     const word = m[1].toLowerCase();
     const n = word.startsWith('half') ? 0.5 : /^an?$/.test(word) ? 1 : NUMBERS.includes(word) ? NUMBERS.indexOf(word) : Number(word);
     const unit = m[2][0].toLowerCase() === 'm' && /^mo/i.test(m[2]) ? 'month' : m[2][0].toLowerCase();
@@ -111,6 +144,8 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
   if (m?.[1].toLowerCase() === 'this' && !dayWord) dayWord = 'today';
 
   const at = () => new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute);
+  // "Ana trains every monday" is a fact, not a task.
+  if (repeat && !clock && !asked && !TODO.test(original) && !TODO.test(text.replace(/^[\s,.:;-]+/, ''))) return plain;
   if (clock) {
     if (unsure && period) hour = hour % 12 + (period === 'morning' ? 0 : 12);
     else if (unsure && hour < 12) {
@@ -119,22 +154,35 @@ export function parseNote(raw, { now = new Date(), clients = [], dayFirst = fals
       if (at() <= now && said + 12 > hour) { hour = said + 12; if (at() <= now) hour = said < 7 ? said + 12 : said; }
     }
   } else if (period) hour = PERIODS[period];
-  else if (!dayWord || !(asked || dayWord === 'later' || (TODO.test(original)))) return plain;
+  else if (!repeat && (!dayWord || !(asked || dayWord === 'later' || (TODO.test(original))))) return plain;
   else {
     hour = 9;
     if (dayWord === 'today' && at() <= now) { hour = Math.min(now.getHours() + 1, 23); minute = hour === now.getHours() ? 59 : 0; }
   }
   if (nextDay) plus(1);
   else if (!dayWord && at() <= now) plus(1);
+  if (repeat === 'weekday') while (date.getDay() % 6 === 0) plus(1);
+  if (/week$|fortnight/.test(repeat) && dayWord === 'weekday') { // on a Monday, "every Monday" starts today while the time is still ahead
+    plus(-7);
+    if (at() <= now) plus(7);
+  }
+  if (monthDay && at() <= now) toMonth(1);
+  if (repeat === 'year' && at() <= now) date.setFullYear(date.getFullYear() + 1);
   return done(at(), Boolean(dayWord), clock || Boolean(period));
 }
 
+// A month without the 31st uses its last day, as the app does.
+const rule = (repeat, day) => ({
+  day: 'FREQ=DAILY', weekday: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', week: 'FREQ=WEEKLY', fortnight: 'FREQ=WEEKLY;INTERVAL=2', year: 'FREQ=YEARLY',
+  month: `FREQ=MONTHLY${day > 28 ? `;BYMONTHDAY=${[28, 29, 30, 31].filter(d => d <= day)};BYSETPOS=-1` : ''}`,
+})[repeat];
+
 // One calendar event with an alert at its start time.
-export function calendarFile({ id, text, at }, who = '', now = new Date()) {
+export function calendarFile({ id, text, at, repeat, day }, who = '', now = new Date()) {
   const safe = s => s.replace(/[\\;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
   const title = safe(who && !text.includes(who) ? `${text} (${who})` : text);
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Glam Book//EN', 'BEGIN:VEVENT', `UID:${id}@glam-book`,
-    `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, '')}`, `DTSTART:${at.replace(/[-:]/g, '')}00`, 'DURATION:PT15M', `SUMMARY:${title}`,
+    `DTSTAMP:${now.toISOString().replace(/[-:]|\.\d+/g, '')}`, `DTSTART:${at.replace(/[-:]/g, '')}00`, 'DURATION:PT15M', ...(repeat ? [`RRULE:${rule(repeat, day)}`] : []), `SUMMARY:${title}`,
     'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${title}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'];
   // The format allows 75 bytes a line, counted in UTF-8.
   const fold = l => (new TextEncoder().encode(l).length <= 75 ? l : [...l].reduce((out, ch) => {

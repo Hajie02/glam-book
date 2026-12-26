@@ -4,6 +4,36 @@ const PUSH_KEY = 'BJ4Dr7DTyMeyCmhN-zTZ1WofCkaz8KXoPBj2kro7KVydqgdTo2aRFFA6JgHU9Y
 const JOB_NOTICE = 60; // minutes before a job
 const PACK_HOUR = 20; // the evening before a job
 
+const REPEAT_AHEAD = 60 * 86400000; // how far ahead repeating reminders are sent to the sender. Opening the app adds more.
+
+// The next time a repeating reminder comes up. `day` brings a monthly one back to the 31st after a shorter month.
+function nextAt({ at, repeat, day }) {
+  const [y, m, d] = at.slice(0, 10).split('-').map(Number), months = { month: 1, year: 12 }[repeat];
+  const next = months ? new Date(y, m - 1 + months, Math.min(day ?? d, new Date(y, m + months, 0).getDate()))
+    : new Date(y, m - 1, d + ({ week: 7, fortnight: 14 }[repeat] ?? 1));
+  if (repeat === 'weekday') while (next.getDay() % 6 === 0) next.setDate(next.getDate() + 1);
+  const pad = n => String(n).padStart(2, '0');
+  return `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}${at.slice(10)}`;
+}
+// One that was not ticked off moves to its latest time, so it never piles up.
+function latestAt(n, now = Date.now()) {
+  while (n.repeat && +new Date(nextAt(n)) <= now) n = { ...n, at: nextAt(n) };
+  return n;
+}
+// Ticked off: the first time still to come.
+function afterNow(n, now = Date.now()) {
+  do n = { ...n, at: nextAt(n) }; while (+new Date(n.at) <= now);
+  return n;
+}
+function timesOf(n, now) {
+  const times = [n];
+  for (let next; n.repeat; times.push(next)) {
+    next = { ...n, at: nextAt(times.at(-1)) };
+    if (+new Date(times.at(-1).at) > now && +new Date(next.at) > now + REPEAT_AHEAD) break;
+  }
+  return times;
+}
+
 const startOf = j => new Date(`${j.date}T${j.time}`);
 const clockOf = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 // A tick lasts until the last job of a day starts, so the list is fresh for the next day without a reset.
@@ -25,10 +55,10 @@ function packAlerts({ jobs, clients, kit }) {
   });
 }
 
-function alerts({ notes, jobs, clients, kit }) {
+function alerts({ notes, jobs, clients, kit }, now = Date.now()) {
   const name = id => clients.find(c => c.id === id)?.name;
   return [
-    ...notes.filter(n => n.at).map(n => ({ key: `${n.id} ${n.at}`, at: +new Date(n.at), until: +new Date(n.at) + 86400000, title: n.text, body: name(n.clientId) ?? 'Reminder' })),
+    ...notes.filter(n => n.at).flatMap(n => timesOf(n, now)).map(n => ({ key: `${n.id} ${n.at}`, at: +new Date(n.at), until: +new Date(n.at) + 86400000, title: n.text, body: name(n.clientId) ?? 'Reminder' })),
     ...jobs.map(j => ({
       key: `${j.id} ${j.date}T${j.time}`, at: startOf(j) - JOB_NOTICE * 60000, until: +startOf(j),
       title: `${name(j.clientId) ?? 'Job'} at ${clockOf(startOf(j))}`,
@@ -39,4 +69,4 @@ function alerts({ notes, jobs, clients, kit }) {
 }
 // 30 seconds of slack for clocks that differ; a minute would announce the next minute's alert too. A late alert is dropped once its job has started, or a day after a reminder.
 const dueAlerts = (data, shown, now = Date.now()) =>
-  alerts(data).filter(a => a.at <= now + 30000 && a.until > now && !shown.includes(a.key));
+  alerts(data, now).filter(a => a.at <= now + 30000 && a.until > now && !shown.includes(a.key));

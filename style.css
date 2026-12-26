@@ -213,7 +213,7 @@ nav .dot::after { content: ''; position: absolute; top: 4px; left: calc(50% + 10
 }
 .keyboard #toast { bottom: calc(var(--kb) + 74px); }
 dialog #toast { bottom: calc(env(safe-area-inset-bottom) + 20px); }
-#toast button { color: var(--tint); font-weight: 700; white-space: nowrap; }
+#toast button { flex: none; color: var(--tint); font-weight: 700; white-space: nowrap; }
 .done { display: grid; place-items: center; margin: -8px -8px -8px -10px; flex: none; }
 .done::before { content: ''; width: 24px; height: 24px; border-radius: 50%; border: 1.500px solid var(--secondary); }
 .sub.due { color: var(--red); font-weight: 600; }
