@@ -661,7 +661,8 @@ async function setPush(on) {
 // shortcut: free shared servers meant for light use, switch to a paid map service if this goes beyond a few people
 let map, pins, cafes = [], cafeRun = 0, from, routeRun = 0, routeAt = 0, road;
 const distance = m => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`);
-const pin = (name, cls, size) => L.divIcon({ html: name ? icon(name) : '', className: cls, iconSize: [size, size] });
+// A pin taller than it is wide points at the place with its tip. A square one sits centered on it.
+const pin = (name, cls, width, height = width) => L.divIcon({ html: name ? icon(name) : '', className: cls, iconSize: [width, height], iconAnchor: [width / 2, height > width ? height : height / 2] });
 const TRY_AGAIN = '<button class="line center tint" data-act="cafe">Try Again</button>';
 const cafeStatus = (text, button) => {
   $('#cafe-list').innerHTML = `<p class="cafe-status" role="status">${text}</p>${button ? `<div class="group">${button}</div>` : ''}`;
@@ -740,7 +741,7 @@ async function openCafe() {
   }
   if (!cafes.length) return cafeStatus('No coffee shops on this map within 30 km. Apple Maps may list more.', '<a class="line center tint" target="_blank" rel="noopener" href="https://maps.apple.com/?q=coffee">Search Apple Maps</a>');
   cafes.forEach((c, i) => {
-    c.marker = L.marker([c.lat, c.lon], { icon: pin('cup', 'pin', 36), title: c.name, alt: c.name }).on('click', () => pickCafe(i)).addTo(pins);
+    c.marker = L.marker([c.lat, c.lon], { icon: pin('cup', 'pin', 36, 42), title: c.name, alt: c.name }).on('click', () => pickCafe(i)).addTo(pins);
   });
   $('#cafe-list').innerHTML = `<div class="group">${cafes.map((c, i) => `<div class="line" id="cafe-${i}">
       <button class="grow" data-act="cafe-pick" data-id="${i}"><span class="name">${esc(c.name)}</span>
@@ -748,7 +749,7 @@ async function openCafe() {
         ${c.hours ? `<span class="sub aside">Hours: ${esc(c.hours)}</span>` : ''}<span class="sub route" aria-live="polite"></span></button>
       <a class="go" target="_blank" rel="noopener" aria-label="Directions to ${esc(c.name)}" href="${driveLink(c, driveApp())}">Go</a></div>`).join('')}</div>
     <p class="note">Tap a shop to see the road there. Shops, hours and roads come from OpenStreetMap and may be out of date. <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/fixthemap">Report a map error</a>. Your location goes to OpenStreetMap services to load this map and its routes. Client details are never sent.</p>`;
-  map.fitBounds(L.latLngBounds([[here.lat, here.lon], ...cafes.slice(0, 5).map(c => [c.lat, c.lon])]), { padding: [36, 36], maxZoom: 17 });
+  map.fitBounds(L.latLngBounds([[here.lat, here.lon], ...cafes.slice(0, 5).map(c => [c.lat, c.lon])]), { padding: [48, 48], maxZoom: 17 });
 }
 
 function pickCafe(i) {
@@ -782,7 +783,7 @@ async function showRoute(i) {
     if (run !== routeRun) return;
     say(c.route.text);
     road = L.polyline(c.route.line, { className: 'road', interactive: false }).addTo(pins);
-    map.fitBounds(road.getBounds(), { padding: [36, 36], maxZoom: 17 });
+    map.fitBounds(road.getBounds(), { padding: [48, 48], maxZoom: 17 });
     $(`#cafe-${i}`).scrollIntoView({ block: 'nearest' });
   } catch {
     if (run === routeRun) say('Cannot show the road now. Go still works.');
