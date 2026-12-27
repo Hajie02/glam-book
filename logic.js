@@ -31,6 +31,18 @@ export const collected = j => (j.paid ? j.price : j.deposit);
 export const balance = j => j.price - collected(j);
 export const spent = j => j.expenses.reduce((sum, e) => sum + e.amount, 0);
 
+// The people added to a booking. Names are optional, and the client is person 1.
+export const others = j => (j.people ?? []).map((p, i) => ({ ...p, name: p.name || `Person ${i + 2}` }));
+
+// Every allergy in a booking. With more than one person it says whose. Someone added to a group may be a saved client too.
+export function allergiesIn(j, clients) {
+  const main = clients.find(c => c.id === j.clientId), group = others(j);
+  const saved = name => clients.find(c => c.name.trim().toLowerCase() === name.trim().toLowerCase())?.allergies;
+  if (!group.length) return main?.allergies ?? '';
+  return [main, ...group.map(p => ({ name: p.name, allergies: [...new Set([p.allergies, saved(p.name)].filter(Boolean))].join(', ') }))]
+    .filter(p => p?.allergies).map(p => `${p.name} (${p.allergies})`).join(', ');
+}
+
 export function monthTotals(jobs, month) {
   const t = { collected: 0, unpaid: 0, spent: 0, profit: 0 };
   for (const j of jobs.filter(j => j.date.startsWith(month))) {
@@ -63,15 +75,15 @@ export function weekAhead(jobs, day) {
   });
 }
 
-// The day at a glance. `now` is local time as text, like a reminder's `at`. A job is done once it has started and is fully paid.
+// The day at a glance. `now` is local time as text, like a reminder's `at`. A job is done once he marks it, or once it has started and is fully paid. `late` are the jobs past their time with no answer.
 // Finished reminders are deleted, so today's number of them comes in as `finished`.
-export function dayTasks(jobs, notes, finished, now) {
+export function dayTasks(jobs, notes, finished, now, late = []) {
   const day = now.slice(0, 10), rows = notes.filter(n => n.at);
   const jobsToday = jobs.filter(j => j.date === day);
-  const jobsDone = jobsToday.filter(j => `${j.date}T${j.time}` <= now && !balance(j)).length;
+  const jobsDone = jobsToday.filter(j => j.done || (`${j.date}T${j.time}` <= now && !balance(j))).length;
   const later = rows.filter(n => n.at > now);
-  const done = jobsDone + finished, overdue = rows.length - later.length;
-  const dueToday = jobsToday.length - jobsDone + later.filter(n => n.at.startsWith(day)).length;
+  const done = jobsDone + finished, overdue = rows.length - later.length + late.length;
+  const dueToday = jobsToday.length - jobsDone - late.filter(j => j.date === day).length + later.filter(n => n.at.startsWith(day)).length;
   return {
     done, overdue, dueToday,
     total: done + overdue + dueToday, // so a reminder left from an earlier day still counts
@@ -93,7 +105,9 @@ export function validBackup(b) {
   const ids = new Set(b.clients.map(c => c.id));
   return list(b.jobs, j => ids.has(j.clientId) && /^\d{4}-\d\d-\d\d$/.test(j.date) && typeof j.time === 'string'
       && amount(j.price) && amount(j.deposit) && j.deposit <= j.price
-      && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount)))
+      && (j.ask === undefined || amount(j.ask))
+      && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount))
+      && list(j.people ?? [], p => typeof p.name === 'string' && amount(p.price)) && (j.people ?? []).reduce((sum, p) => sum + p.price, 0) <= j.price + .005)
     && list(b.kit, k => typeof k.name === 'string')
     && list(b.notes ?? [], n => typeof n.text === 'string' && typeof n.clientId === 'string' && /^(\d{4}-\d\d-\d\dT\d\d:\d\d)?$/.test(n.at)
       && (!n.repeat || Object.hasOwn(REPEATS, n.repeat)) && (n.day === undefined || Number.isInteger(n.day)))

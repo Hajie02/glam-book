@@ -1,6 +1,6 @@
 // Answers questions from the app's own data and prepares bookings, on the phone. Fixed rules, not AI.
 // It never saves anything: it returns a `confirm` and the app saves that after a Yes.
-import { today, balance, monthTotals, splitJobs } from './logic.js';
+import { others, today, balance, monthTotals, splitJobs } from './logic.js';
 import { parseNote, findClient, stamp, REPEATS, MONTH, MONTHS, WORDS as COMMON } from './notes.js';
 
 const BOOK = /^\s*(?:please |can you |could you )?(?:book|schedule|(?:add|make|create|set up)(?: an?)?(?: new)? (?:job|booking|appointment)|new (?:job|booking|appointment))\b/i;
@@ -185,8 +185,8 @@ function answerAbout(topic, raw, ctx, who, now) {
     return { text: value ? `${who.name}’s ${detail}: ${value}` : `No ${detail} saved for ${who.name}.`, client: who.id, reach: topic === 'phone' };
   }
   if (topic === 'allergies') {
-    const list = ctx.clients.filter(c => c.allergies);
-    return { text: list.length ? list.map(c => `${c.name}: ${c.allergies}`).join('. ') + '.' : 'No allergies saved for any client.' };
+    const list = [...ctx.clients, ...ctx.jobs.flatMap(others)].filter(c => c.allergies).map(c => `${c.name}: ${c.allergies}`);
+    return { text: list.length ? [...new Set(list)].join('. ') + '.' : 'No allergies saved for any client.' };
   }
   if (detail) return { text: `Whose ${detail}? Add the client’s name.`, chat: true };
   if (topic === 'unpaid') {
@@ -286,7 +286,14 @@ export function reply(raw, ctx, talk) {
 
 // Swaps saved client details for labels like "Person 1", and `unmask` swaps them back in the answer. `seen` keeps labels the same through a chat.
 // shortcut: a name that is not saved as a client stays readable, so the app must say so before anything is sent
-export function mask(text, { clients, jobs }, seen = new Map()) {
+export function mask(text, { clients: saved, jobs }, seen = new Map()) {
+  // People added to a group booking are hidden like clients. The same name twice is one person here.
+  const clients = [...saved];
+  for (const p of jobs.flatMap(j => j.people ?? [])) {
+    const same = clients.find(c => c.name.toLowerCase() === p.name.toLowerCase());
+    if (!same) clients.push({ id: `group ${p.name}`, name: p.name, allergies: p.allergies });
+    else if (p.allergies) clients[clients.indexOf(same)] = { ...same, allergies: [same.allergies, p.allergies].filter(Boolean).join(',') };
+  }
   const label = (kind, key, original) => {
     const id = `${kind} ${key.toLowerCase()}`;
     if (!seen.has(id)) seen.set(id, { label: `${kind} ${seen.size + 1}`, original });

@@ -1,4 +1,4 @@
-import { today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
+import { allergiesIn, others, today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
 import { parseNote, stamp, calendarFile, REPEATS } from './notes.js';
 import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
 import './calendar.js';
@@ -162,6 +162,7 @@ const when = at => {
   return `${d === today() ? 'Today' : d === today(next) ? 'Tomorrow' : day(d)}, ${clock(at.slice(11))}`;
 };
 const isDue = n => n.at && n.at <= stamp(new Date());
+const lateJobs = () => (touring ? [] : S.jobs.filter(j => isLate(j)).sort((a, b) => startOf(a) - startOf(b)));
 const reminders = () => S.notes.filter(n => n.at).sort((a, b) => a.at.localeCompare(b.at));
 let allNotes = false, allPast = false;
 const noteRow = n => {
@@ -185,19 +186,30 @@ const contact = (phone, name = '', round = false) => {
   return to && link('tel', 'Call', 'phone') + link('sms', 'Message', 'message');
 };
 const driveApp = () => localStorage.getItem('glam-drive') ?? 'apple';
+// Everyone in a booking: the client first, then the people added to it.
+const faces = j => [{ id: '', name: client(j.clientId).name, done: j.mainDone }, ...others(j)];
+const withWhom = j => {
+  const named = j.people.filter(p => p.name).map(p => p.name), more = j.people.length - named.length;
+  return named.length ? `With ${named.join(', ')}${more ? ` and ${more} more` : ''}` : `${more + 1} people`;
+};
 const jobGroup = j => {
   const c = client(j.clientId), reach = contact(c.phone, c.name) || `<button data-act="client" data-id="${esc(c.id)}" aria-label="Add number for ${esc(c.name)}">Add Number</button>`;
+  const group = j.people?.length ? faces(j) : null, late = !touring && isLate(j), ticks = group && (j.date === today() || late); // ticked off one by one on the day
   return `<div class="group">
     <button class="line" data-act="job" data-id="${esc(j.id)}">
-      <span class="grow"><span class="name">${esc(c.name)}</span>
+      <span class="grow"><span class="name">${esc(bookedAs(j, c.name))}</span>
         ${j.service ? `<span class="sub aside">${esc(j.service)}</span>` : ''}
+        ${group ? `<span class="sub">${ticks ? `${group.filter(p => p.done).length} of ${group.length} done` : esc(withWhom(j))}</span>` : ''}
         ${j.address ? `<span class="sub">${esc(j.address)}</span>` : ''}
-        ${allergy(c)}
-        <span class="sub">${balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'}</span></span>
+        ${allergy({ allergies: allergiesIn(j, S.clients) })}
+        <span class="sub">${j.done ? 'Done. ' : ''}${balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'}</span></span>
       <span class="trail">${esc(day(j.date))}<br>${esc(j.time)}</span>${icon('chevron')}
     </button>
+    ${ticks ? group.map(p => `<div class="line"><label class="check"><input type="checkbox" data-face="${esc(j.id)}" data-id="${esc(p.id)}" ${p.done ? 'checked' : ''}>
+      <span class="grow"><span>${esc(p.name)}</span>${p.look ? `<span class="sub">${esc(p.look)}</span>` : ''}</span></label></div>`).join('') : ''}
     <div class="line pills">${reach}
-      ${j.address ? `<a target="_blank" rel="noopener" href="${driveLink(j.address, driveApp())}">Directions</a>` : ''}
+      ${!j.done && balance(j) && startOf(j) <= Date.now() ? `<button data-act="job-done" data-id="${esc(j.id)}">Done</button>` : ''}
+      ${j.address && !late ? `<a target="_blank" rel="noopener" href="${driveLink(j.address, driveApp())}">Directions</a>` : ''}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
     </div></div>`;
 };
@@ -217,7 +229,7 @@ const ring = (percent, text) => `<span class="ring"><svg viewBox="0 0 100 100" a
   percent ? `<circle cx="50" cy="50" r="43" pathLength="100" stroke-dasharray="${percent} 100"/>` : ''}</svg><span>${text}</span></span>`;
 const finished = () => S.meta.find(m => m.id === 'finished' && m.date === today())?.count ?? 0;
 function dayCard() {
-  const t = dayTasks(S.jobs, S.notes, finished(), stamp(new Date()));
+  const t = dayTasks(S.jobs, S.notes, finished(), stamp(new Date()), lateJobs());
   const percent = t.total ? Math.round(t.done / t.total * 100) : 0;
   const stat = (n, name) => `<div><strong>${n}</strong>${name}</div>`;
   return `<section class="today" aria-label="Today at a glance">
@@ -238,7 +250,7 @@ function widgets() {
   const most = Math.max(1, ...week.map(d => d.count)), booked = week.reduce((n, d) => n + d.count, 0);
   return `<div class="widgets">
     ${widget('wide accent', 'job', job?.id, 'calendar', 'Next Job', job
-      ? `<strong>${esc(who.name)}</strong><span>${esc([when(`${job.date}T${job.time}`), job.service].filter(Boolean).join(', '))}</span>${who.allergies ? `<span class="widget-warn">${icon('warning')}Allergies: ${esc(who.allergies)}</span>` : ''}`
+      ? `<strong>${esc(bookedAs(job, who.name))}</strong><span>${esc([when(`${job.date}T${job.time}`), job.service].filter(Boolean).join(', '))}</span>${allergiesIn(job, S.clients) ? `<span class="widget-warn">${icon('warning')}Allergies: ${esc(allergiesIn(job, S.clients))}</span>` : ''}`
       : '<strong>Nothing booked</strong><span>Tap to add a job</span>')}
     ${widget('', 'go', 'money', 'money', 'This Month', `<strong>${money(t.profit)}</strong><span>Profit</span><span>${money(t.unpaid)} unpaid</span>`)}
     ${widget('tall', 'reminders', '', 'bell', 'Reminders', due.length
@@ -263,12 +275,14 @@ const screens = {
         ${shortcut('new-reminder', 'bell', 'Add Reminder')}</div>`;
     }
     const plain = S.notes.filter(n => !n.at).sort((a, b) => b.created - a.created);
-    const g = splitJobs(S.jobs, today()), older = g.past.filter((j, i) => i >= 5 && !balance(j)); // unpaid ones always show
+    const late = lateJobs();
+    const g = splitJobs(S.jobs.filter(j => !late.includes(j)), today()), older = g.past.filter((j, i) => i >= 5 && !balance(j)); // unpaid ones always show
     const choice = (id, name) => `<button data-act="home" data-id="${id}" aria-pressed="${showWidgets() === (id === 'widgets')}">${name}</button>`;
-    const top = `${dayCard()}${backupCard()}<div class="segment" role="group" aria-label="Home view">${choice('list', 'List')}${choice('widgets', 'Widgets')}</div>`;
+    const top = `${dayCard()}${backupCard()}<div class="segment" role="group" aria-label="Home view">${choice('list', 'List')}${choice('widgets', 'Widgets')}</div>
+      ${late.length ? `<h2>${late.length === 1 ? 'Is This Done?' : 'Are These Done?'}</h2>${late.map(jobGroup).join('')}` : ''}`;
     if (showWidgets()) return top + widgets();
     return `${top}${section('Reminders', reminders().map(noteRow)).replace('<h2>', '<h2 id="reminders">')}
-      <h2>Jobs Today</h2>${g.today.map(jobGroup).join('') || '<div class="group"><p class="line sub aside">No jobs today. Coffee time.</p></div>'}
+      <h2>Jobs Today</h2>${g.today.map(jobGroup).join('') || `<div class="group"><p class="line sub aside">${late.some(j => j.date === today()) ? 'No other jobs today.' : 'No jobs today. Coffee time.'}</p></div>`}
       ${g.upcoming.length ? `<h2>Upcoming</h2>${g.upcoming.map(jobGroup).join('')}` : ''}
       ${section('Notes', [...plain.slice(0, allNotes ? undefined : 3).map(noteRow),
         ...(plain.length > 3 ? [`<button class="line tint" data-act="notes-all">${allNotes ? 'Show Less' : `Show All ${plain.length}`}</button>`] : [])])}
@@ -291,17 +305,17 @@ const screens = {
     return `<div class="group"><label class="line"><span>Month</span><input type="month" id="month" value="${month}">${icon('calendar')}</label></div>
       <div class="group">${line('Collected', t.collected)}${line('Expenses', t.spent)}${line('Profit', t.profit, 'total')}${line('Still Unpaid', t.unpaid)}</div>
       ${jobs.length ? `<h2>Jobs This Month</h2><div class="group">${jobs.map(j => `<button class="line" data-act="job" data-id="${esc(j.id)}">
-        <span class="grow"><span class="name">${esc(client(j.clientId).name)}</span>
+        <span class="grow"><span class="name">${esc(bookedAs(j, client(j.clientId).name))}</span>
           <span class="sub">Expenses ${money(spent(j))}, balance ${money(balance(j))}</span></span>
         <span class="trail">${money(j.price)}<br>${esc(day(j.date))}</span>${icon('chevron')}</button>`).join('')}</div>` : ''}`;
   },
   kit() {
     const next = nextJob();
     const card = next ? `<h2>Next Job</h2><div class="group"><button class="line" data-act="job" data-id="${esc(next.id)}">
-        <span class="grow"><span class="name">${esc(client(next.clientId).name)}</span>
+        <span class="grow"><span class="name">${esc(bookedAs(next, client(next.clientId).name))}</span>
           ${next.service ? `<span class="sub aside">${esc(next.service)}</span>` : ''}
           <span class="sub">${esc(when(`${next.date}T${next.time}`))}</span>
-          ${allergy(client(next.clientId))}</span>${icon('chevron')}</button></div>` : '';
+          ${allergy({ allergies: allergiesIn(next, S.clients) })}</span>${icon('chevron')}</button></div>` : '';
     if (!S.kit.length) return card + empty('Empty Kit', 'Make a packing list for your next job.', 'kit-add', 'Add Item');
     return `${card}<h2>${S.kit.every(k => packed(k, S.jobs)) ? 'All Packed' : 'To Pack'}</h2><div class="group">${S.kit.map(k => `<div class="line">
         ${kitEditing ? `<button class="remove" data-act="kit-delete" data-id="${esc(k.id)}" aria-label="Remove ${esc(k.name)}">${icon('minus')}</button>` : ''}
@@ -322,7 +336,7 @@ const screens = {
       <p class="note">Your color adjusts for contrast in Light and Dark Mode.</p>
       ${PUSH_URL ? `<h2>Notifications</h2>
       <div class="group"><label class="line"><span class="grow">Reminders and Jobs</span><input type="checkbox" role="switch" id="push" ${pushOn() ? 'checked' : ''}></label></div>
-      <p class="note">Alerts you when a reminder is due, 1 hour before each job, and at 8 PM if your kit is not packed for tomorrow. Works even when this app is closed. They can show client names on the Lock Screen. Only the times leave this phone.</p>` : ''}
+      <p class="note">Alerts you when a reminder is due, 1 hour before each job, at 8 PM if your kit is not packed for tomorrow, and after a job until you tap Done or Mark Paid. Works even when this app is closed. They can show client names and balances on the Lock Screen. Only the times leave this phone.</p>` : ''}
       <h2>Reminders</h2>
       <div class="group"><button class="line" data-act="reminders"><span class="grow">${reminders().length ? 'See Reminders' : 'Add a Reminder'}</span>${reminders().length ? `<span class="trail">${reminders().length}</span>` : ''}${icon('chevron')}</button></div>
       ${PUSH_URL ? `<h2>Ask Glam Book</h2>
@@ -354,6 +368,12 @@ function setTheme(change) {
 
 const coffees = () => S.meta.find(m => m.id === 'coffee' && m.date === today())?.count ?? 0;
 
+// Reminders due and jobs waiting for an answer: the dot on the Home tab, and the red number on the app icon (sw.js sets it while the app is closed).
+function showDue() {
+  const due = S.notes.filter(isDue).length + lateJobs().length;
+  $('nav [data-tab=jobs]').classList.toggle('dot', due > 0);
+  if (!touring) navigator.setAppBadge?.(due).catch(() => {}); // refused until notifications are allowed
+}
 function render() {
   if (!S.kit.length) kitEditing = false;
   $('#title').textContent = $('#bar-title').textContent = titles[tab];
@@ -367,7 +387,7 @@ function render() {
   $('#coffee').setAttribute('aria-label', `Find coffee. ${coffees()} today`);
   $('#coffee-count').textContent = coffees();
   $('#composer').hidden = !['jobs', 'clients'].includes(tab);
-  $('nav [data-tab=jobs]').classList.toggle('dot', S.notes.some(isDue));
+  showDue();
   document.querySelectorAll('nav button').forEach(b =>
     b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
@@ -461,7 +481,28 @@ const expenseRow = (e = {}) => `<div class="line expense">
   <input name="what" aria-label="Expense" placeholder="Gas, lashes" value="${esc(e.what)}">
   <input name="amount" aria-label="Amount" value="${esc(e.amount)}" ${NUM}></div>`;
 
+// Someone he knows something about gets a row in the form. The rest are only counted, and `unknown` holds their ids.
+let unknown;
+const isKnown = p => p.name || p.price || p.look || p.allergies;
+const personRow = ({ id, ...p }) => {
+  return `<div class="line person" data-person="${esc(id)}"><button type="button" class="remove" data-act="person-delete" data-id="${esc(id)}" aria-label="Remove ${esc(p.name || 'person')}">${icon('minus')}</button>
+    <div class="grow"><input type="hidden" name="pId" value="${esc(id)}">
+      <input name="pName" aria-label="Name" placeholder="Name (optional)" value="${esc(p.name)}">
+      <input name="pPrice" aria-label="Price" value="${esc(p.price || '')}" ${NUM.replace('placeholder="0"', 'placeholder="Price"')}>
+      <input name="pLook" aria-label="Look" placeholder="Look" value="${esc(p.look)}">
+      <input name="pAllergies" aria-label="Allergies" placeholder="Allergies" value="${esc(p.allergies)}"></div></div>`;
+};
+const ownPrice = j => j && Number((j.price - (j.people ?? []).reduce((sum, p) => sum + p.price, 0)).toFixed(2)); // a job's price is for everyone in it
+const showTotal = () => {
+  const form = new FormData($('#form')), group = form.getAll('pPrice'), count = 1 + group.length + unknown.length;
+  $('#people-count').textContent = count;
+  $('#form [data-act=people-less]').disabled = count === 1;
+  $('#total').hidden = count === 1;
+  $('#total .trail').textContent = money([form.get('price'), ...group].reduce((sum, n) => sum + Number(n), 0));
+};
+
 function jobForm(j) {
+  unknown = (j?.people ?? []).filter(p => !isKnown(p)).map(p => p.id);
   const options = [...S.clients].sort(byName)
     .map(c => `<option value="${esc(c.id)}" ${c.id === j?.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
   openForm(j ? 'Edit Job' : 'New Job', `
@@ -471,8 +512,16 @@ function jobForm(j) {
       ${phoneField(client(j?.clientId)?.phone)}
     </div>
     <div class="group">${field('Date', 'date', j?.date ?? today(), 'type="date" required')}${field('Time', 'time', j?.time ?? '', 'type="time" required')}
+      <label class="line"><span>Ask If Done</span><select name="ask">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 0].map(h => `<option value="${h}" ${h === (j?.ask ?? ASK_AFTER) ? 'selected' : ''}>${h ? `${h} ${h === 1 ? 'hour' : 'hours'} after` : 'Never'}</option>`).join('')}</select></label>
       ${field('Service', 'service', j?.service, 'placeholder="Bridal makeup"')}${field('Address', 'address', j?.address, 'placeholder="Optional"')}</div>
-    <div class="group">${field('Price', 'price', j?.price, NUM + ' required')}${field('Deposit', 'deposit', j?.deposit, NUM)}
+    <h2>People</h2>
+    <div class="group"><div class="line"><span class="grow">How Many</span><span class="stepper">
+        <button type="button" data-act="people-less" aria-label="One person less">${icon('minus')}</button><output id="people-count" aria-label="People"></output>
+        <button type="button" data-act="people-more" aria-label="One person more">${icon('plus')}</button></span></div>
+      <div id="people">${(j?.people ?? []).filter(isKnown).map(personRow).join('')}</div>
+      <button type="button" class="line tint" data-act="person-add">Add Details (Optional)</button></div>
+    <div class="group">${field('Price', 'price', ownPrice(j), NUM + ' required')}
+      <div class="line" id="total" hidden><span class="grow">Total for Everyone</span><span class="trail total"></span></div>${field('Deposit', 'deposit', j?.deposit, NUM)}
       <label class="line"><span class="grow">Fully Paid</span><input type="checkbox" role="switch" name="paid" ${j?.paid ? 'checked' : ''}></label></div>
     <h2>Expenses</h2>
     <div class="group"><div id="expenses">${(j?.expenses.length ? j.expenses : [{}]).map(expenseRow).join('')}</div>
@@ -482,7 +531,10 @@ function jobForm(j) {
     const picked = f.get('clientId');
     const clientId = picked || crypto.randomUUID();
     if (!picked && !name) return void say('Pick a client or type a new client name.');
-    const price = Number(f.get('price')), deposit = Number(f.get('deposit'));
+    const [names, prices, looks, reactions] = ['pName', 'pPrice', 'pLook', 'pAllergies'].map(k => f.getAll(k).map(v => v.trim()));
+    const sameDay = j?.date === f.get('date'); // a booking moved to another day starts with no one done
+    const people = [...f.getAll('pId'), ...unknown].map((id, i) => ({ id, name: names[i] ?? '', price: Number(prices[i] ?? 0), look: looks[i] ?? '', allergies: reactions[i] ?? '', done: Boolean(sameDay && j.people?.find(p => p.id === id)?.done) }));
+    const price = Number((Number(f.get('price')) + people.reduce((sum, p) => sum + p.price, 0)).toFixed(2)), deposit = Number(f.get('deposit'));
     if (deposit > price) return void say('The deposit is higher than the price.');
     const amounts = f.getAll('amount');
     const expenses = f.getAll('what').map((what, i) => ({ what: what.trim(), amount: Number(amounts[i]) }))
@@ -494,10 +546,11 @@ function jobForm(j) {
       else if (phone !== (old.phone ?? '')) store('clients').put({ ...old, phone });
       store('jobs').put({
         id: j?.id ?? crypto.randomUUID(), clientId, date: f.get('date'), time: f.get('time'),
-        service: f.get('service').trim(), address: f.get('address').trim(), price, deposit, paid: f.has('paid'), expenses,
+        service: f.get('service').trim(), address: f.get('address').trim(), price, deposit, paid: f.has('paid'), expenses, people, mainDone: Boolean(sameDay && j.mainDone), done: Boolean(sameDay && j.done), ask: Number(f.get('ask')),
       });
     });
   }, 'job-delete', j?.id);
+  showTotal();
 }
 
 function clientForm(c) {
@@ -627,12 +680,13 @@ const told = new Set();
 function checkDue(quiet) {
   if (touring) return;
   S.notes = S.notes.map(n => latestAt(n));
-  const fresh = S.notes.filter(n => isDue(n) && !told.has(n.id + n.at));
+  const fresh = S.notes.filter(n => isDue(n) && !told.has(n.id + n.at)), asked = lateJobs().filter(j => !told.has(j.id + askAt(j)));
   fresh.forEach(n => told.add(n.id + n.at));
+  asked.forEach(j => told.add(j.id + askAt(j)));
   syncPush();
-  if (quiet || !fresh.length) return;
-  if (tab === 'jobs') render(); else $('nav [data-tab=jobs]').classList.add('dot');
-  say(`Due now: ${fresh.map(n => n.text).join(', ')}`);
+  if (quiet || !(fresh.length + asked.length)) return;
+  if (tab === 'jobs') render(); else showDue();
+  say(fresh.length ? `Due now: ${fresh.map(n => n.text).join(', ')}` : `Is ${asked.map(j => bookedAs(j, client(j.clientId).name)).join(', ')} done?`);
 }
 
 // --- notifications: the sender (push/worker.js) gets the due times and nothing else ---
@@ -829,14 +883,14 @@ async function showRoute(i) {
 const EXAMPLE_NOTE = 'Remind me to call Ana tomorrow at 3pm';
 const TOUR = [
   ['jobs', '.today', 'Your day at a glance', 'See what is done, overdue, due today and coming up.'],
-  ['jobs', '#tools .add', 'Add a booking', 'Tap + for a new job: client, date, address, price, deposit and expenses.'],
+  ['jobs', '#tools .add', 'Add a booking', 'Tap + for a new job: client, date, address and price. For a group, set how many people.'],
   ['jobs', '.group:has(.pills)', 'Each job', 'Allergies show in red. Directions starts the drive, and Mark Paid clears the balance.'],
   ['jobs', '#composer', 'Notes and reminders', 'Write it like you say it. The app finds the day, the time and the client.'],
   ['jobs', '#coffee', 'Coffee nearby', 'Tap the cup for a map of coffee shops near you, and to count your cups today.'],
   ['clients', '#view .group', 'Clients', 'Keep skin type, allergies, past looks and photos. Tap a client to open them.'],
   ['money', '#view .group + .group', 'Money', 'See what you collected, spent and earned each month, and who still owes you.'],
   ['kit', '#view .group:has([data-kit])', 'Kit', 'Tick what you pack. The list unchecks itself when the day’s last job starts.'],
-  ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, and an 8 PM packing check.'],
+  ['settings', '#view .group:has(#push)', 'Notifications', 'Turn this on for reminders, a heads-up 1 hour before each job, an 8 PM packing check, and to ask if a job is done.'],
   ['settings', '#view .group:has([data-act=backup])', 'Backup', 'Everything stays on this phone only, so save a backup often.'],
 ];
 function exampleData() {
@@ -973,7 +1027,7 @@ const askRow = (store, id, title, sub) => `<button class="line" data-act="ask-ro
 function answered(r) {
   talk = r.talk;
   const rows = [
-    ...(r.jobs ?? []).map(id => S.jobs.find(j => j.id === id)).map(j => askRow('jobs', j.id, client(j.clientId).name,
+    ...(r.jobs ?? []).map(id => S.jobs.find(j => j.id === id)).map(j => askRow('jobs', j.id, bookedAs(j, client(j.clientId).name),
       [when(`${j.date}T${j.time}`), j.service, balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'].filter(Boolean).join(', '))),
     ...(r.notes ?? []).map(id => S.notes.find(n => n.id === id)).map(n => askRow('notes', n.id, n.text, [when(n.at), REPEATS[n.repeat]].filter(Boolean).join(', '))),
     ...(r.client ? [askRow('clients', r.client, client(r.client).name, 'Open client')] : []),
@@ -1112,6 +1166,10 @@ const actions = {
     const j = S.jobs.find(j => j.id === id);
     if (await write(s => s('jobs').put({ ...j, paid: true }))) say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
   },
+  async 'job-done'(id) {
+    const j = S.jobs.find(j => j.id === id), done = { ...j, done: true, mainDone: true, people: (j.people ?? []).map(p => ({ ...p, done: true })) };
+    if (await write(s => s('jobs').put(done))) say(`Done. ${money(balance(j))} still to collect.`, 'Undo', () => write(s => s('jobs').put(j)));
+  },
   toast: () => { $('#toast').hidden = true; toastRun?.(); },
   'new-reminder': () => noteForm({ text: '', at: '', created: Date.now() }),
   note: id => noteForm(S.notes.find(n => n.id === id)),
@@ -1141,6 +1199,11 @@ const actions = {
   'cafe-close': () => $('#cafe').close(),
   'cafe-pick': i => pickCafe(Number(i)),
   coffee: () => write(s => s('meta').put({ id: 'coffee', date: today(), count: coffees() + 1 })),
+  'people-more': () => { unknown.push(crypto.randomUUID()); showTotal(); },
+  'people-less': () => { if (!unknown.length) return say('Remove someone with details below.'); unknown.pop(); showTotal(); },
+  // Details go to someone already counted, if there is one, so the number stays right.
+  'person-add': () => { $('#people').insertAdjacentHTML('beforeend', personRow({ id: unknown.shift() ?? crypto.randomUUID() })); showTotal(); $('#people').lastElementChild.querySelector('[name=pName]').focus(); },
+  'person-delete': id => { $(`[data-person="${CSS.escape(id)}"]`).remove(); showTotal(); },
   'expense-add': () => $('#expenses').insertAdjacentHTML('beforeend', expenseRow()),
   photo: i => { const b = $('#photos').children[i].firstChild; b.setAttribute('aria-expanded', b.getAttribute('aria-expanded') === 'false'); },
   'photo-delete': i => { photos.splice(Number(i), 1); showPhotos(); },
@@ -1241,6 +1304,7 @@ document.addEventListener('input', ({ target: el }) => {
   el.form.noteRepeat.value = repeat;
 });
 
+document.addEventListener('input', e => { if (['price', 'pPrice'].includes(e.target.name)) showTotal(); });
 document.addEventListener('input', e => { if (e.target.name === 'phone') $('#reach').innerHTML = contact(e.target.value); });
 
 document.addEventListener('keydown', e => { if (e.target.id === 'my-name' && e.key === 'Enter') e.target.blur(); });
@@ -1263,6 +1327,11 @@ document.addEventListener('change', async e => {
   }
   else if (el.id === 'month' && el.value) { month = el.value; render(); }
   else if (el.dataset.kit) write(s => s('kit').put({ ...S.kit.find(k => k.id === el.dataset.kit), done: el.checked, doneAt: Date.now() }));
+  else if (el.dataset.face) {
+    const j = S.jobs.find(j => j.id === el.dataset.face), id = el.dataset.id;
+    const next = id ? { ...j, people: j.people.map(p => (p.id === id ? { ...p, done: el.checked } : p)) } : { ...j, mainDone: el.checked };
+    write(s => s('jobs').put({ ...next, done: faces(next).every(p => p.done) })); // the last tick finishes the job
+  }
   else if (el.id === 'photo-files') {
     const target = photos;
     photosLoading = true;

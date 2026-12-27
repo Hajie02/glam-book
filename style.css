@@ -146,7 +146,7 @@ h2:first-child { margin-top: 8px; }
   position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px;
   padding: 10px 16px; text-align: left;
 }
-.line + .line::before, #expenses + .line::before {
+.line + .line::before, #expenses + .line::before, #people + .line::before, #people > .line::before {
   content: ''; position: absolute; top: 0; left: 16px; right: 16px; height: .5px; background: var(--separator);
 }
 .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -289,6 +289,14 @@ option { color: initial; }
 .file input { position: absolute; inset: 0; height: 100%; opacity: 0; }
 .file:focus-within { outline: 3px solid var(--tint); outline-offset: -3px; border-radius: 22px; }
 .expense input:first-child { text-align: left; flex: 2; }
+.person .grow { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; }
+.person input { width: 100%; min-width: 0; text-align: left; }
+#total[hidden] { display: none; }
+.stepper { display: flex; align-items: center; border-radius: 99px; background: var(--fill); }
+.stepper button { display: grid; place-items: center; width: 48px; height: 44px; margin: -4px 0; color: var(--tint); }
+.stepper button:disabled { color: var(--secondary); opacity: .5; }
+.stepper svg { width: 1.1rem; height: 1.1rem; }
+.stepper output { min-width: 1.5em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 /* switch and checklist circle */
 input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; margin: 0; position: relative; cursor: pointer; }
@@ -299,9 +307,9 @@ input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; m
 }
 [role=switch]:checked { background: var(--green); }
 [role=switch]:checked::after { translate: 20px; }
-[data-kit] { width: 26px; height: 26px; border-radius: 50%; border: 1.500px solid var(--secondary); }
-[data-kit]:checked { background: var(--tint); border-color: var(--tint); }
-[data-kit]:checked::after {
+[data-kit], [data-face] { width: 26px; height: 26px; border-radius: 50%; border: 1.500px solid var(--secondary); }
+[data-kit]:checked, [data-face]:checked { background: var(--tint); border-color: var(--tint); }
+[data-kit]:checked::after, [data-face]:checked::after {
   content: ''; position: absolute; left: 8px; top: 4px; width: 6px; height: 11px;
   border: solid var(--on-tint); border-width: 0 2px 2px 0; rotate: 45deg;
 }
