@@ -1,4 +1,4 @@
-import { allergiesIn, others, today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
+import { allergiesIn, others, readPlaces, today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
 import { parseNote, stamp, calendarFile, REPEATS } from './notes.js';
 import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
 import './calendar.js';
@@ -209,7 +209,7 @@ const jobGroup = j => {
       <span class="grow"><span>${esc(p.name)}</span>${p.look ? `<span class="sub">${esc(p.look)}</span>` : ''}</span></label></div>`).join('') : ''}
     <div class="line pills">${reach}
       ${!j.done && balance(j) && startOf(j) <= Date.now() ? `<button data-act="job-done" data-id="${esc(j.id)}">Done</button>` : ''}
-      ${j.address && !late ? `<a target="_blank" rel="noopener" href="${driveLink(j.address, driveApp())}">Directions</a>` : ''}
+      ${j.address && !late ? `<a target="_blank" rel="noopener" href="${driveLink(j.place ?? j.address, driveApp())}">Directions</a>` : ''}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
     </div></div>`;
 };
@@ -344,7 +344,7 @@ const screens = {
       <p class="note">${CHAT_NOTE} Questions about your jobs, clients and money are answered on this phone.</p>` : ''}
       <h2>Directions</h2><div class="group">
         ${row('drive', 'apple', 'Apple Maps', driveApp() !== 'waze', 'locate')}${row('drive', 'waze', 'Waze', driveApp() === 'waze', 'car')}</div>
-      <p class="note">Coffee stops start the drive by themselves. So do job addresses in Apple Maps. Waze shows a job address first, so check it and tap Go. Waze must be installed.</p>
+      <p class="note">Coffee stops start the drive by themselves. So do job addresses in Apple Maps. Waze shows a typed job address first, so check it and tap Go. One picked from the list starts right away. Waze must be installed. To suggest places, what you type in Address goes to Photon, a free map search.</p>
       <h2>Haptics</h2>
       <div class="group"><label class="line"><span class="grow">Haptic Feedback</span><input type="checkbox" role="switch" id="haptics" ${hapticsOn() ? 'checked' : ''}></label></div>
       <p class="note">A light tap you can feel when you press a button. Needs iOS 18 or later, with System Haptics on in iPhone Settings.</p>
@@ -501,7 +501,41 @@ const showTotal = () => {
   $('#total .trail').textContent = money([form.get('price'), ...group].reduce((sum, n) => sum + Number(n), 0));
 };
 
+// --- address suggestions: his own earlier addresses, then Photon's free map search ---
+let place, places, placeTimer; // `place` is the spot he picked, saved with the job for Directions
+function showPlaces(tip = '') {
+  if (place) tip = place.exact ? 'Pinned on the map.' : 'Pinned to the area, not the exact house.';
+  $('#places').innerHTML = places.map((p, i) => `<button type="button" class="line" data-act="place" data-id="${i}"><span class="grow"><span>${esc(p.title)}</span>${p.rest ? `<span class="sub">${esc(p.rest)}</span>` : ''}</span></button>`).join('')
+    + (tip ? `<p class="line sub" role="status">${tip}</p>` : '');
+}
+function findPlaces(input) {
+  clearTimeout(placeTimer);
+  const typed = input.value.trim(), text = typed.toLowerCase();
+  // Adding a house number or a landmark to a picked address keeps its spot.
+  if (place && input.value.includes(place.name)) return;
+  place = undefined;
+  const used = new Map(S.jobs.filter(j => text.length > 1 && j.address.toLowerCase().includes(text)).map(j => [j.address, j]));
+  places = [...used.values()].slice(0, 2).map(j => ({ title: j.address, rest: 'Used before', place: j.place }));
+  showPlaces();
+  if (typed.length < 3) return;
+  placeTimer = setTimeout(async () => {
+    const own = places;
+    let found;
+    try {
+      // The Philippines only, Manila side first.
+      const r = await fetch(`https://photon.komoot.io/api/?limit=8&lat=14.6&lon=121&bbox=116.9,4.5,126.7,21.2&q=${encodeURIComponent(typed)}`, { signal: AbortSignal.timeout(10000) });
+      if (!r.ok) return;
+      found = readPlaces(await r.json(), typed);
+    } catch { return; } // offline or busy: what he typed still works
+    if (!input.isConnected || input.value.trim() !== typed || places !== own) return;
+    places = [...own, ...found.filter(p => !used.has(p.place.name))];
+    showPlaces(found.length ? 'Places © OpenStreetMap, found by Photon.' : 'Not found on the map. Directions will search for what you typed.');
+  }, 400);
+}
+
 function jobForm(j) {
+  place = j?.place;
+  places = [];
   unknown = (j?.people ?? []).filter(p => !isKnown(p)).map(p => p.id);
   const options = [...S.clients].sort(byName)
     .map(c => `<option value="${esc(c.id)}" ${c.id === j?.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
@@ -513,7 +547,7 @@ function jobForm(j) {
     </div>
     <div class="group">${field('Date', 'date', j?.date ?? today(), 'type="date" required')}${field('Time', 'time', j?.time ?? '', 'type="time" required')}
       <label class="line"><span>Ask If Done</span><select name="ask">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 0].map(h => `<option value="${h}" ${h === (j?.ask ?? ASK_AFTER) ? 'selected' : ''}>${h ? `${h} ${h === 1 ? 'hour' : 'hours'} after` : 'Never'}</option>`).join('')}</select></label>
-      ${field('Service', 'service', j?.service, 'placeholder="Bridal makeup"')}${field('Address', 'address', j?.address, 'placeholder="Optional"')}</div>
+      ${field('Service', 'service', j?.service, 'placeholder="Bridal makeup"')}${field('Address', 'address', j?.address, 'placeholder="Optional" autocomplete="off"')}<div id="places"></div></div>
     <h2>People</h2>
     <div class="group"><div class="line"><span class="grow">How Many</span><span class="stepper">
         <button type="button" data-act="people-less" aria-label="One person less">${icon('minus')}</button><output id="people-count" aria-label="People"></output>
@@ -546,10 +580,11 @@ function jobForm(j) {
       else if (phone !== (old.phone ?? '')) store('clients').put({ ...old, phone });
       store('jobs').put({
         id: j?.id ?? crypto.randomUUID(), clientId, date: f.get('date'), time: f.get('time'),
-        service: f.get('service').trim(), address: f.get('address').trim(), price, deposit, paid: f.has('paid'), expenses, people, mainDone: Boolean(sameDay && j.mainDone), done: Boolean(sameDay && j.done), ask: Number(f.get('ask')),
+        service: f.get('service').trim(), address: f.get('address').trim(), price, deposit, paid: f.has('paid'), expenses, people, mainDone: Boolean(sameDay && j.mainDone), done: Boolean(sameDay && j.done), ask: Number(f.get('ask')), place,
       });
     });
   }, 'job-delete', j?.id);
+  showPlaces();
   showTotal();
 }
 
@@ -1199,6 +1234,14 @@ const actions = {
   'cafe-close': () => $('#cafe').close(),
   'cafe-pick': i => pickCafe(Number(i)),
   coffee: () => write(s => s('meta').put({ id: 'coffee', date: today(), count: coffees() + 1 })),
+  place: i => {
+    const p = places[i];
+    clearTimeout(placeTimer);
+    $('#form').address.value = p.rest === 'Used before' ? p.title : p.place.name;
+    place = p.place;
+    places = [];
+    showPlaces();
+  },
   'people-more': () => { unknown.push(crypto.randomUUID()); showTotal(); },
   'people-less': () => { if (!unknown.length) return say('Remove someone with details below.'); unknown.pop(); showTotal(); },
   // Details go to someone already counted, if there is one, so the number stays right.
@@ -1305,6 +1348,8 @@ document.addEventListener('input', ({ target: el }) => {
 });
 
 document.addEventListener('input', e => { if (['price', 'pPrice'].includes(e.target.name)) showTotal(); });
+document.addEventListener('input', e => { if (e.target.name === 'address') findPlaces(e.target); });
+document.addEventListener('focusin', e => { if (e.target.form && e.target.matches('input, select') && e.target.name !== 'address' && !e.target.closest('#places') && $('#places button')) { clearTimeout(placeTimer); places = []; showPlaces(); } });
 document.addEventListener('input', e => { if (e.target.name === 'phone') $('#reach').innerHTML = contact(e.target.value); });
 
 document.addEventListener('keydown', e => { if (e.target.id === 'my-name' && e.key === 'Enter') e.target.blur(); });

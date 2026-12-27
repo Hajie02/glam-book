@@ -19,6 +19,21 @@ export const driveLink = (to, app) => {
   return `https://maps.apple.com/directions?destination=${place}&mode=driving&start=5`;
 };
 
+// Places from a Photon answer, best first. It guesses freely, so with several words typed most of them must be in the result.
+const plain = t => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+export function readPlaces(body, typed) {
+  const words = plain(typed).match(/[\p{L}\p{N}]{3,}/gu) ?? [], seen = new Set();
+  return body.features.flatMap(({ geometry: { coordinates: [lon, lat] }, properties: p }) => {
+    const street = [p.housenumber, p.street].filter(Boolean).join(' '), title = p.name || street;
+    // Voting districts are not part of an address.
+    const rest = [...new Set([street, p.locality, p.district, p.city, p.state])].filter(x => x && x !== title && !/\bdistrict\b/i.test(x)).join(', ');
+    const name = [title, rest].filter(Boolean).join(', '), parts = plain(name).split(/[^\p{L}\p{N}]+/u);
+    if (!title || seen.has(name) || (words.length > 1 && words.filter(w => parts.some(x => x.startsWith(w))).length * 2 <= words.length)) return [];
+    seen.add(name);
+    return [{ title, rest, place: { name, lat, lon, exact: p.type === 'house' } }];
+  }).slice(0, 4);
+}
+
 // One road route as the map needs it, from an OSRM answer. Its minutes ignore traffic and run low (13 where Apple Maps said 20), so they are "at least". Throws when there is no usable route.
 export const readRoute = body => {
   const { distance, duration, geometry } = body.routes[0], minutes = Math.max(1, Math.round(duration / 60));
@@ -106,6 +121,7 @@ export function validBackup(b) {
   return list(b.jobs, j => ids.has(j.clientId) && /^\d{4}-\d\d-\d\d$/.test(j.date) && typeof j.time === 'string'
       && amount(j.price) && amount(j.deposit) && j.deposit <= j.price
       && (j.ask === undefined || amount(j.ask))
+      && (!j.place || (typeof j.place.name === 'string' && Number.isFinite(j.place.lat) && Number.isFinite(j.place.lon)))
       && Array.isArray(j.expenses) && j.expenses.every(e => e && amount(e.amount))
       && list(j.people ?? [], p => typeof p.name === 'string' && amount(p.price)) && (j.people ?? []).reduce((sum, p) => sum + p.price, 0) <= j.price + .005)
     && list(b.kit, k => typeof k.name === 'string')
