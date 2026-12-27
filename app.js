@@ -1,4 +1,4 @@
-import { allergiesIn, others, readPlaces, today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
+import { collected, allergiesIn, others, readPlaces, today, dialable, driveLink, readRoute, balance, spent, greeting, dayTasks, weekAhead, monthTotals, splitJobs, validBackup, nearestCafes, tones } from './logic.js';
 import { parseNote, stamp, calendarFile, REPEATS } from './notes.js';
 import { reply, isAsk, hello, mask, unmask, hasLabel } from './assistant.js';
 import './calendar.js';
@@ -192,6 +192,7 @@ const withWhom = j => {
   const named = j.people.filter(p => p.name).map(p => p.name), more = j.people.length - named.length;
   return named.length ? `With ${named.join(', ')}${more ? ` and ${more} more` : ''}` : `${more + 1} people`;
 };
+const directions = j => (j.address ? `<a target="_blank" rel="noopener" href="${driveLink(j.place ?? j.address, driveApp())}">Directions</a>` : '');
 const jobGroup = j => {
   const c = client(j.clientId), reach = contact(c.phone, c.name) || `<button data-act="client" data-id="${esc(c.id)}" aria-label="Add number for ${esc(c.name)}">Add Number</button>`;
   const group = j.people?.length ? faces(j) : null, late = !touring && isLate(j), ticks = group && (j.date === today() || late); // ticked off one by one on the day
@@ -203,13 +204,13 @@ const jobGroup = j => {
         ${j.address ? `<span class="sub">${esc(j.address)}</span>` : ''}
         ${allergy({ allergies: allergiesIn(j, S.clients) })}
         <span class="sub">${j.done ? 'Done. ' : ''}${balance(j) ? `Balance ${money(balance(j))}` : 'Fully paid'}</span></span>
-      <span class="trail">${esc(day(j.date))}<br>${esc(j.time)}</span>${icon('chevron')}
+      <span class="trail">${esc(day(j.date))}<br>${esc(clock(j.time))}</span>${icon('chevron')}
     </button>
     ${ticks ? group.map(p => `<div class="line"><label class="check"><input type="checkbox" data-face="${esc(j.id)}" data-id="${esc(p.id)}" ${p.done ? 'checked' : ''}>
       <span class="grow"><span>${esc(p.name)}</span>${p.look ? `<span class="sub">${esc(p.look)}</span>` : ''}</span></label></div>`).join('') : ''}
     <div class="line pills">${reach}
       ${!j.done && balance(j) && startOf(j) <= Date.now() ? `<button data-act="job-done" data-id="${esc(j.id)}">Done</button>` : ''}
-      ${j.address && !late ? `<a target="_blank" rel="noopener" href="${driveLink(j.place ?? j.address, driveApp())}">Directions</a>` : ''}
+      ${late ? '' : directions(j)}
       ${balance(j) ? `<button data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : ''}
     </div></div>`;
 };
@@ -304,9 +305,10 @@ const screens = {
     const jobs = splitJobs(S.jobs.filter(j => j.date.startsWith(month)), '').upcoming;
     return `<div class="group"><label class="line"><span>Month</span><input type="month" id="month" value="${month}">${icon('calendar')}</label></div>
       <div class="group">${line('Collected', t.collected)}${line('Expenses', t.spent)}${line('Profit', t.profit, 'total')}${line('Still Unpaid', t.unpaid)}</div>
-      ${jobs.length ? `<h2>Jobs This Month</h2><div class="group">${jobs.map(j => `<button class="line" data-act="job" data-id="${esc(j.id)}">
+      ${jobs.length ? `<h2>Jobs This Month</h2><div class="group">${jobs.map(j => `<button class="line" data-act="job-view" data-id="${esc(j.id)}">
         <span class="grow"><span class="name">${esc(bookedAs(j, client(j.clientId).name))}</span>
-          <span class="sub">Expenses ${money(spent(j))}, balance ${money(balance(j))}</span></span>
+          <span class="sub">${headCount(j)}${j.address ? `, ${esc(j.address)}` : ''}</span>
+          <span class="sub ${balance(j) ? 'due' : ''}">${balance(j) ? `Unpaid ${money(balance(j))}` : 'Fully paid'}</span></span>
         <span class="trail">${money(j.price)}<br>${esc(day(j.date))}</span>${icon('chevron')}</button>`).join('')}</div>` : ''}`;
   },
   kit() {
@@ -531,6 +533,22 @@ function findPlaces(input) {
     places = [...own, ...found.filter(p => !used.has(p.place.name))];
     showPlaces(found.length ? 'Places © OpenStreetMap, found by Photon.' : 'Not found on the map. Directions will search for what you typed.');
   }, 400);
+}
+
+const headCount = j => { const n = faces(j).length; return `${n} ${n === 1 ? 'person' : 'people'}`; };
+// Money opens this instead of the form: the whole job at a glance, nothing to change by accident.
+function jobView(j) {
+  const c = client(j.clientId), pills = contact(c.phone, c.name) + directions(j) + (balance(j) ? `<button type="button" data-act="paid" data-id="${esc(j.id)}">Mark Paid</button>` : '');
+  const row = (name, value, cls = '') => (value ? `<div class="line"><span>${name}</span><span class="grow trail ${cls}">${value}</span></div>` : '');
+  openForm('Job', `<div class="group">${row('Client', esc(c.name))}
+      ${row('How Many', headCount(j) + (j.people?.some(p => p.name) ? `<br>${esc(withWhom(j))}` : ''))}
+      ${row('Date', esc(when(`${j.date}T${j.time}`)))}${row('Service', esc(j.service))}${row('Address', esc(j.address) || 'None')}</div>
+    <div class="group">${row('Payment', balance(j) ? 'Unpaid' : 'Fully Paid', balance(j) ? 'red' : 'total')}${row('Price', money(j.price))}${row('Collected', money(collected(j)))}
+      ${row('Still Unpaid', money(balance(j)))}${row('Expenses', money(spent(j)) + j.expenses.map(e => `<br>${esc(e.what) || 'Other'} ${money(e.amount)}`).join(''))}</div>
+    ${pills && `<div class="group"><div class="line pills">${pills}</div></div>`}`,
+  () => () => jobForm(j)); // the button on the right opens the form
+  $('#form [data-act=close]').textContent = 'Done';
+  $('#form .save').textContent = 'Edit';
 }
 
 function jobForm(j) {
@@ -1195,11 +1213,14 @@ const actions = {
     scrollTo(0, $('#reminders').offsetTop - $('#bar').offsetHeight - 8); // offsets, as the page is still sliding in
   },
   job: id => jobForm(S.jobs.find(j => j.id === id)),
+  'job-view': id => jobView(S.jobs.find(j => j.id === id)),
   client: id => clientForm(client(id)),
   close: () => $('#sheet').close(),
   async paid(id) {
     const j = S.jobs.find(j => j.id === id);
-    if (await write(s => s('jobs').put({ ...j, paid: true }))) say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
+    if (!await write(s => s('jobs').put({ ...j, paid: true }))) return;
+    $('#sheet').close(); // when tapped in the overview
+    say('Marked paid', 'Undo', () => write(s => s('jobs').put(j)));
   },
   async 'job-done'(id) {
     const j = S.jobs.find(j => j.id === id), done = { ...j, done: true, mainDone: true, people: (j.people ?? []).map(p => ({ ...p, done: true })) };

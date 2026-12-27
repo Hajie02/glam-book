@@ -288,6 +288,7 @@ option { color: initial; }
 .stack textarea { text-align: left; resize: none; }
 .file input { position: absolute; inset: 0; height: 100%; opacity: 0; }
 .file:focus-within { outline: 3px solid var(--tint); outline-offset: -3px; border-radius: 22px; }
+.expense input { min-height: 44px; margin-block: -6px; }
 .expense input:first-child { text-align: left; flex: 2; }
 .person .grow { display: grid; grid-template-columns: 3fr 2fr; gap: 12px; }
 .person input { width: 100%; min-width: 0; text-align: left; }
