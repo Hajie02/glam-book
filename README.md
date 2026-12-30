@@ -57,15 +57,3 @@ Your records are not uploaded to an account or database. Some features send limi
 | Notifications won't turn on | Open Glam Book from the Home Screen icon, not Safari. Then check **iPhone Settings → Notifications → Glam Book**. |
 | My clients are missing | You may have added them in Safari. Open the link there, save a backup, then restore it in the installed app. |
 | Coffee map is empty | Check your internet and allow location access. |
-
-## Run it on a computer
-
-For developers. There is nothing to build. With Git and Python 3 installed:
-
-```sh
-git clone https://github.com/Hajie02/glam-book.git
-cd glam-book
-python3 -m http.server 8000
-```
-
-Then open http://localhost:8000. The notification and chat server is not included in this repository.
